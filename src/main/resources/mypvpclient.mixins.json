@@ -1,0 +1,37 @@
+{
+	"required": true,
+	"package": "com.mypvpclient.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"client": [
+		"ClientPlayNetworkHandlerMixin",
+		"ClientCommonPacketListenerMixin",
+		"PlayerEntityMixin",
+		"SafeWalkMixin",
+		"MinecraftGlowingMixin",
+		"GameRendererMixin",
+		"EntityRendererMixin",
+		"LocalPlayerMixin",
+		"ConnectionMixin",
+		"PlayerAttackMixin",
+		"KeyboardInputMixin",
+		"CameraMixin",
+		"ReachMixin",
+		"TimerMixin",
+		"MinecraftSessionAccessor",
+		"MovePacketAccessor",
+		"ConnectScreenMixin",
+		"AbstractHorseControlMixin",
+		"SaddleableControlMixin",
+		"ChatScreenAccessor",
+		"PlayerRiptideMixin",
+		"ItemCooldownsMixin",
+		"EntityNoClipMixin",
+		"MinecraftMultiTaskMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	},
+	"overwrites": {
+		"requireAnnotations": true
+	}
+}

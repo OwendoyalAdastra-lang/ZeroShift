@@ -1,0 +1,85 @@
+plugins {
+	id 'net.fabricmc.fabric-loom' version "${loom_version}"
+	id 'maven-publish'
+}
+
+version = project.mod_version
+group = project.maven_group
+
+base {
+	archivesName = project.archives_base_name
+}
+
+repositories {
+	// Loom adds the Minecraft and Fabric repositories.
+}
+
+dependencies {
+	minecraft "com.mojang:minecraft:${project.minecraft_version}"
+	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+}
+
+def editionFile = layout.projectDirectory.file("src/main/resources/zeroshift-edition.txt")
+
+def writeEdition = { String edition ->
+	def file = editionFile.asFile
+	file.parentFile.mkdirs()
+	file.setText(edition + System.lineSeparator(), "UTF-8")
+}
+
+// Plain builds bake FULL. buildLite / buildPvp / buildFull stamp their token after this
+// and before processResources, so remapJar picks up the edition file.
+tasks.register("writeDefaultEdition") {
+	doLast {
+		writeEdition("FULL")
+	}
+}
+
+processResources {
+	dependsOn("writeDefaultEdition")
+	def modVersion = project.version
+	inputs.property 'version', modVersion
+
+	filesMatching('fabric.mod.json') {
+		expand 'version': modVersion
+	}
+}
+
+["Lite": "LITE", "Pvp": "PVP", "Full": "FULL"].each { String suffix, String edition ->
+	def stamp = tasks.register("stamp${suffix}") {
+		dependsOn("writeDefaultEdition")
+		doLast {
+			writeEdition(edition)
+		}
+	}
+	tasks.named("processResources").configure {
+		mustRunAfter(stamp)
+	}
+	def jarName = "zeroshift-26.2-${edition.toLowerCase(Locale.ROOT)}.jar"
+	tasks.register("build${suffix}") {
+		group = "build"
+		description = "Write ${edition} into zeroshift-edition.txt and copy build/libs/${jarName}."
+		dependsOn(stamp, tasks.named("remapJar"))
+		def remapped = tasks.named("remapJar")
+		doLast {
+			def produced = remapped.get().archiveFile.get().asFile
+			def dest = layout.buildDirectory.file("libs/${jarName}").get().asFile
+			dest.parentFile.mkdirs()
+			java.nio.file.Files.copy(produced.toPath(), dest.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+		}
+	}
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.encoding = 'UTF-8'
+	// Minecraft 26.2 requires Java 25. Java 21 cannot compile or run this version.
+	it.options.release = 25
+}
+
+java {
+	withSourcesJar()
+	sourceCompatibility = JavaVersion.VERSION_25
+	targetCompatibility = JavaVersion.VERSION_25
+}
+

@@ -1,0 +1,17 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "ZeroShift Bedrock [Early Access v0.1]",
+    "description": "Dark-cyan PvP HUD watermark, low fire, low shield, clear water, and clean PvP tweaks for Minecraft Bedrock.",
+    "uuid": "7c2e9a14-6b3f-4d18-a9e2-1f5c8b0d4e67",
+    "version": [0, 1, 0],
+    "min_engine_version": [1, 21, 0]
+  },
+  "modules": [
+    {
+      "type": "resources",
+      "uuid": "3a91c0e8-5d47-4f2b-8c16-9e0a7b3d2f51",
+      "version": [0, 1, 0]
+    }
+  ]
+}
