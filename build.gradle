@@ -60,10 +60,12 @@ processResources {
 	tasks.register("build${suffix}") {
 		group = "build"
 		description = "Write ${edition} into zeroshift-edition.txt and copy build/libs/${jarName}."
-		dependsOn(stamp, tasks.named("remapJar"))
-		def remapped = tasks.named("remapJar")
+		dependsOn(stamp)
+		// 26.2 ships unobfuscated, so Loom does not create remapJar and jar is the final archive.
+		def outputTask = tasks.names.contains("remapJar") ? "remapJar" : "jar"
+		dependsOn(outputTask)
 		doLast {
-			def produced = remapped.get().archiveFile.get().asFile
+			def produced = tasks.named(outputTask).get().archiveFile.get().asFile
 			def dest = layout.buildDirectory.file("libs/${jarName}").get().asFile
 			dest.parentFile.mkdirs()
 			java.nio.file.Files.copy(produced.toPath(), dest.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
