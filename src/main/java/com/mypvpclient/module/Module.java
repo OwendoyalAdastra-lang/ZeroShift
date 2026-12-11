@@ -21,6 +21,9 @@ public abstract class Module {
 	private int keybind;
 	private boolean enabled;
 	private String description = "";
+	/** Unset until the widget is dragged. Zero is a real on-screen position. */
+	private int hudX = Integer.MIN_VALUE;
+	private int hudY = Integer.MIN_VALUE;
 
 	protected Module(String name, Category category, int keybind) {
 		this(name, category, keybind, false);
@@ -82,6 +85,64 @@ public abstract class Module {
 
 	public void setKeybind(int keybind) {
 		this.keybind = keybind;
+	}
+
+	/** Keystrokes and TargetHUD persist a dragged corner. Other modules do not. */
+	public boolean storesHudPosition() {
+		return false;
+	}
+
+	public boolean hasHudPosition() {
+		return hudX != Integer.MIN_VALUE;
+	}
+
+	public int getHudX() {
+		return hudX;
+	}
+
+	public int getHudY() {
+		return hudY;
+	}
+
+	public void setHudPosition(int x, int y) {
+		hudX = x;
+		hudY = y;
+	}
+
+	public int hudWidth() {
+		return 0;
+	}
+
+	public int hudHeight() {
+		return 0;
+	}
+
+	public int anchorX(int screenWidth) {
+		return 0;
+	}
+
+	public int anchorY(int screenHeight) {
+		return 0;
+	}
+
+	public boolean containsHud(double mouseX, double mouseY, int screenWidth, int screenHeight) {
+		if (!storesHudPosition() || !isEnabled() || hudWidth() <= 0 || hudHeight() <= 0) {
+			return false;
+		}
+		int x = anchorX(screenWidth);
+		int y = anchorY(screenHeight);
+		return mouseX >= x && mouseX < x + hudWidth() && mouseY >= y && mouseY < y + hudHeight();
+	}
+
+	public static int clampHud(int value, int size, int screen) {
+		int max = Math.max(0, screen - Math.max(0, size));
+		if (value < 0) {
+			return 0;
+		}
+		if (value > max) {
+			return max;
+		}
+		return value;
 	}
 
 	public boolean isEnabled() {

@@ -1,6 +1,7 @@
 package com.mypvpclient.module.render;
 
 import com.mypvpclient.module.Module;
+import com.mypvpclient.ui.ClickGuiScreen;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
@@ -15,6 +16,10 @@ public class Keystrokes extends Module {
 	private static final int BORDER = 0xFF00E5FF;
 	private static final int TEXT = 0xFFEEEEEE;
 	private static final long CPS_WINDOW = 1_000_000_000L;
+	private static final int KEY = 22;
+	private static final int GAP = 2;
+	private static final int WIDTH = KEY * 3 + GAP * 2;
+	private static final int HEIGHT = (KEY + GAP) * 2 + 16 + GAP + KEY;
 
 	private final Deque<Long> leftClicks = new ArrayDeque<>();
 	private final Deque<Long> rightClicks = new ArrayDeque<>();
@@ -25,7 +30,39 @@ public class Keystrokes extends Module {
 
 	public Keystrokes() {
 		super("Keystrokes", Category.RENDER, GLFW.GLFW_KEY_UNKNOWN);
-		setDescription("Displays live WASD, Space, and LMB/RMB CPS boxes on screen.");
+		setDescription("Displays live WASD, Space, and LMB/RMB CPS boxes. Drag the widget in the ClickGUI.");
+	}
+
+	@Override
+	public boolean storesHudPosition() {
+		return true;
+	}
+
+	@Override
+	public int hudWidth() {
+		return WIDTH;
+	}
+
+	@Override
+	public int hudHeight() {
+		return HEIGHT;
+	}
+
+	@Override
+	public int anchorX(int screenWidth) {
+		return clampHud(hasHudPosition() ? getHudX() : 4, WIDTH, screenWidth);
+	}
+
+	@Override
+	public int anchorY(int screenHeight) {
+		return clampHud(hasHudPosition() ? getHudY() : 100, HEIGHT, screenHeight);
+	}
+
+	public void renderPreview(GuiGraphicsExtractor graphics, Minecraft mc, int screenWidth, int screenHeight) {
+		if (!isEnabled() || mc.font == null || mc.options == null) {
+			return;
+		}
+		renderAt(graphics, mc, anchorX(screenWidth), anchorY(screenHeight));
 	}
 
 	@Override
@@ -39,26 +76,28 @@ public class Keystrokes extends Module {
 				return;
 			}
 			Minecraft mc = Minecraft.getInstance();
-			if (mc.player == null || mc.font == null || mc.options == null) {
+			if (mc.player == null || mc.font == null || mc.options == null || mc.getWindow() == null) {
+				return;
+			}
+			if (mc.gui.screen() instanceof ClickGuiScreen) {
 				return;
 			}
 			sampleClicks(mc);
-			int x = 4;
-			int y = 100;
-			int size = 22;
-			int gap = 2;
-			drawKey(graphics, mc, x + size + gap, y, size, size, "W", mc.options.keyUp.isDown());
-			drawKey(graphics, mc, x, y + size + gap, size, size, "A", mc.options.keyLeft.isDown());
-			drawKey(graphics, mc, x + size + gap, y + size + gap, size, size, "S", mc.options.keyDown.isDown());
-			drawKey(graphics, mc, x + (size + gap) * 2, y + size + gap, size, size, "D", mc.options.keyRight.isDown());
-			int barWidth = size * 3 + gap * 2;
-			int barY = y + (size + gap) * 2;
-			drawKey(graphics, mc, x, barY, barWidth, 16, "SPACE", mc.options.keyJump.isDown());
-			int mouseY = barY + 18;
-			int mouseWidth = (barWidth - gap) / 2;
-			drawKey(graphics, mc, x, mouseY, mouseWidth, 22, "LMB", mc.mouseHandler.isLeftPressed(), leftClicks.size());
-			drawKey(graphics, mc, x + mouseWidth + gap, mouseY, mouseWidth, 22, "RMB", mc.mouseHandler.isRightPressed(), rightClicks.size());
+			renderAt(graphics, mc, anchorX(mc.getWindow().getGuiScaledWidth()), anchorY(mc.getWindow().getGuiScaledHeight()));
 		});
+	}
+
+	private void renderAt(GuiGraphicsExtractor graphics, Minecraft mc, int x, int y) {
+		drawKey(graphics, mc, x + KEY + GAP, y, KEY, KEY, "W", mc.options.keyUp.isDown());
+		drawKey(graphics, mc, x, y + KEY + GAP, KEY, KEY, "A", mc.options.keyLeft.isDown());
+		drawKey(graphics, mc, x + KEY + GAP, y + KEY + GAP, KEY, KEY, "S", mc.options.keyDown.isDown());
+		drawKey(graphics, mc, x + (KEY + GAP) * 2, y + KEY + GAP, KEY, KEY, "D", mc.options.keyRight.isDown());
+		int barY = y + (KEY + GAP) * 2;
+		drawKey(graphics, mc, x, barY, WIDTH, 16, "SPACE", mc.options.keyJump.isDown());
+		int mouseY = barY + 18;
+		int mouseWidth = (WIDTH - GAP) / 2;
+		drawKey(graphics, mc, x, mouseY, mouseWidth, KEY, "LMB", mc.mouseHandler.isLeftPressed(), leftClicks.size());
+		drawKey(graphics, mc, x + mouseWidth + GAP, mouseY, mouseWidth, KEY, "RMB", mc.mouseHandler.isRightPressed(), rightClicks.size());
 	}
 
 	private void sampleClicks(Minecraft mc) {

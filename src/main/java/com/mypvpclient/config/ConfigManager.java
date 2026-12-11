@@ -66,6 +66,10 @@ public final class ConfigManager {
 			JsonObject data = new JsonObject();
 			data.addProperty("enabled", module.isEnabled());
 			data.addProperty("keybind", module.getKeybind());
+			if (module.storesHudPosition() && module.hasHudPosition()) {
+				data.addProperty("hudX", module.getHudX());
+				data.addProperty("hudY", module.getHudY());
+			}
 			JsonObject settings = new JsonObject();
 			for (int s = 0; s < module.getSettings().size(); s++) {
 				Setting setting = module.getSettings().get(s);
@@ -101,6 +105,11 @@ public final class ConfigManager {
 		}
 		if (data.has("keybind") && data.get("keybind").isJsonPrimitive() && data.getAsJsonPrimitive("keybind").isNumber()) {
 			module.setKeybind(data.get("keybind").getAsInt());
+		}
+		if (module.storesHudPosition()
+				&& data.has("hudX") && data.get("hudX").isJsonPrimitive() && data.getAsJsonPrimitive("hudX").isNumber()
+				&& data.has("hudY") && data.get("hudY").isJsonPrimitive() && data.getAsJsonPrimitive("hudY").isNumber()) {
+			module.setHudPosition(data.get("hudX").getAsInt(), data.get("hudY").getAsInt());
 		}
 		if (!data.has("settings") || !data.get("settings").isJsonObject()) {
 			return;

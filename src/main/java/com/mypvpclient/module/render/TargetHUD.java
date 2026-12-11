@@ -2,6 +2,7 @@ package com.mypvpclient.module.render;
 
 import com.mypvpclient.module.Module;
 import com.mypvpclient.module.ModuleManager;
+import com.mypvpclient.ui.ClickGuiScreen;
 import com.mypvpclient.util.AnimationUtil;
 import java.util.Locale;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
@@ -23,6 +24,8 @@ public class TargetHUD extends Module {
 	private static final int DIM = 0xFF8B97A6;
 	private static final int TRACK = 0xFF2A2A32;
 	private static final long KEEP_NANOS = 3_000_000_000L;
+	private static final int CARD_WIDTH = 156;
+	private static final int CARD_HEIGHT = 58;
 	private static final EquipmentSlot[] ARMOR = {
 		EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET
 	};
@@ -35,7 +38,54 @@ public class TargetHUD extends Module {
 
 	public TargetHUD() {
 		super("TargetHUD", Category.RENDER, GLFW.GLFW_KEY_UNKNOWN);
-		setDescription("Displays your current target's health bar, armor, and distance.");
+		setDescription("Displays your current target's health, armor, and distance. Drag the card in the ClickGUI.");
+	}
+
+	@Override
+	public boolean storesHudPosition() {
+		return true;
+	}
+
+	@Override
+	public int hudWidth() {
+		return CARD_WIDTH;
+	}
+
+	@Override
+	public int hudHeight() {
+		return CARD_HEIGHT;
+	}
+
+	@Override
+	public int anchorX(int screenWidth) {
+		int x = hasHudPosition() ? getHudX() : screenWidth / 2 + 40;
+		if (!hasHudPosition() && x + CARD_WIDTH > screenWidth - 4) {
+			x = screenWidth - CARD_WIDTH - 4;
+		}
+		return clampHud(x, CARD_WIDTH, screenWidth);
+	}
+
+	@Override
+	public int anchorY(int screenHeight) {
+		int y = hasHudPosition() ? getHudY() : screenHeight / 2 - CARD_HEIGHT / 2;
+		return clampHud(y, CARD_HEIGHT, screenHeight);
+	}
+
+	public void renderPreview(GuiGraphicsExtractor graphics, Minecraft mc, int screenWidth, int screenHeight) {
+		if (!isEnabled() || mc.font == null) {
+			return;
+		}
+		int x = anchorX(screenWidth);
+		int y = anchorY(screenHeight);
+		LivingEntity shown = mc.player == null ? null : currentTarget(mc);
+		if (shown == null) {
+			displayedHealth = -1.0f;
+			paintCard(graphics, mc, x, y, null, "No target", "--", 0.0f, 20.0f);
+			return;
+		}
+		smoothHealth(shown);
+		String distance = String.format(Locale.ROOT, "%.1fm", mc.player.distanceTo(shown));
+		paintCard(graphics, mc, x, y, shown, shown.getName().getString(), distance, displayedHealth, shown.getMaxHealth());
 	}
 
 	public static void onAttack(LocalPlayer player, Entity attacked) {
@@ -67,18 +117,28 @@ public class TargetHUD extends Module {
 			if (mc.player == null || mc.font == null || mc.getWindow() == null) {
 				return;
 			}
+			if (mc.gui.screen() instanceof ClickGuiScreen) {
+				return;
+			}
 			LivingEntity shown = currentTarget(mc);
 			if (shown == null) {
 				displayedHealth = -1.0f;
 				return;
 			}
-			if (displayedHealth < 0.0f) {
-				displayedHealth = shown.getHealth();
-			} else {
-				displayedHealth = AnimationUtil.lerp(displayedHealth, shown.getHealth(), frameDelta(), 10.0f);
-			}
-			renderCard(graphics, mc, shown);
+			smoothHealth(shown);
+			int x = anchorX(mc.getWindow().getGuiScaledWidth());
+			int y = anchorY(mc.getWindow().getGuiScaledHeight());
+			String distance = String.format(Locale.ROOT, "%.1fm", mc.player.distanceTo(shown));
+			paintCard(graphics, mc, x, y, shown, shown.getName().getString(), distance, displayedHealth, shown.getMaxHealth());
 		});
+	}
+
+	private void smoothHealth(LivingEntity shown) {
+		if (displayedHealth < 0.0f) {
+			displayedHealth = shown.getHealth();
+		} else {
+			displayedHealth = AnimationUtil.lerp(displayedHealth, shown.getHealth(), frameDelta(), 10.0f);
+		}
 	}
 
 	private LivingEntity currentTarget(Minecraft mc) {
@@ -97,29 +157,17 @@ public class TargetHUD extends Module {
 		return target;
 	}
 
-	private void renderCard(GuiGraphicsExtractor graphics, Minecraft mc, LivingEntity shown) {
-		int screenWidth = mc.getWindow().getGuiScaledWidth();
-		int screenHeight = mc.getWindow().getGuiScaledHeight();
-		int cardWidth = 156;
-		int cardHeight = 58;
-		int x = screenWidth / 2 + 40;
-		int y = screenHeight / 2 - cardHeight / 2;
-		if (x + cardWidth > screenWidth - 4) {
-			x = screenWidth - cardWidth - 4;
-		}
-		graphics.fill(x, y, x + cardWidth, y + cardHeight, BACKGROUND);
-		graphics.fill(x, y, x + cardWidth, y + 1, BORDER);
-		graphics.fill(x, y + cardHeight - 1, x + cardWidth, y + cardHeight, BORDER);
-		graphics.fill(x, y, x + 1, y + cardHeight, BORDER);
-		graphics.fill(x + cardWidth - 1, y, x + cardWidth, y + cardHeight, BORDER);
+	private void paintCard(GuiGraphicsExtractor graphics, Minecraft mc, int x, int y, LivingEntity shown, String name, String distance, float healthValue, float maxHealth) {
+		graphics.fill(x, y, x + CARD_WIDTH, y + CARD_HEIGHT, BACKGROUND);
+		graphics.fill(x, y, x + CARD_WIDTH, y + 1, BORDER);
+		graphics.fill(x, y + CARD_HEIGHT - 1, x + CARD_WIDTH, y + CARD_HEIGHT, BORDER);
+		graphics.fill(x, y, x + 1, y + CARD_HEIGHT, BORDER);
+		graphics.fill(x + CARD_WIDTH - 1, y, x + CARD_WIDTH, y + CARD_HEIGHT, BORDER);
 
-		String name = shown.getName().getString();
 		graphics.text(mc.font, name, x + 6, y + 5, NAME);
-		String distance = String.format(Locale.ROOT, "%.1fm", mc.player.distanceTo(shown));
-		graphics.text(mc.font, distance, x + cardWidth - 6 - mc.font.width(distance), y + 5, DIM);
+		graphics.text(mc.font, distance, x + CARD_WIDTH - 6 - mc.font.width(distance), y + 5, DIM);
 
-		float maxHealth = Math.max(1.0f, shown.getMaxHealth());
-		float ratio = displayedHealth / maxHealth;
+		float ratio = healthValue / Math.max(1.0f, maxHealth);
 		if (ratio < 0.0f) {
 			ratio = 0.0f;
 		} else if (ratio > 1.0f) {
@@ -127,24 +175,24 @@ public class TargetHUD extends Module {
 		}
 		int barX = x + 6;
 		int barY = y + 18;
-		int barWidth = cardWidth - 12;
+		int barWidth = CARD_WIDTH - 12;
 		graphics.fill(barX, barY, barX + barWidth, barY + 6, TRACK);
 		graphics.fill(barX, barY, barX + Math.round(barWidth * ratio), barY + 6, BORDER);
-		String health = String.format(Locale.ROOT, "%.1f HP", displayedHealth);
+		String health = String.format(Locale.ROOT, "%.1f HP", healthValue);
 		graphics.text(mc.font, health, barX, barY + 8, NAME);
 
 		int armorX = x + 6;
 		int armorY = y + 36;
 		for (int i = 0; i < ARMOR.length; i++) {
-			ItemStack stack = shown.getItemBySlot(ARMOR[i]);
+			ItemStack stack = shown == null ? ItemStack.EMPTY : shown.getItemBySlot(ARMOR[i]);
 			int slotX = armorX + i * 18;
 			graphics.fill(slotX, armorY, slotX + 16, armorY + 16, 0x66121218);
 			if (!stack.isEmpty()) {
 				graphics.item(stack, slotX, armorY);
 			}
 		}
-		String armor = "Armor " + shown.getArmorValue();
-		graphics.text(mc.font, armor, x + cardWidth - 6 - mc.font.width(armor), armorY + 4, DIM);
+		String armor = "Armor " + (shown == null ? 0 : shown.getArmorValue());
+		graphics.text(mc.font, armor, x + CARD_WIDTH - 6 - mc.font.width(armor), armorY + 4, DIM);
 	}
 
 	private float frameDelta() {

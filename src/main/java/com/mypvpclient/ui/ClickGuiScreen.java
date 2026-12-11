@@ -5,6 +5,8 @@ import com.mypvpclient.config.ClientEdition;
 import com.mypvpclient.config.ConfigManager;
 import com.mypvpclient.module.Module;
 import com.mypvpclient.module.ModuleManager;
+import com.mypvpclient.module.render.Keystrokes;
+import com.mypvpclient.module.render.TargetHUD;
 import com.mypvpclient.setting.BooleanSetting;
 import com.mypvpclient.setting.NumberSetting;
 import com.mypvpclient.setting.Setting;
@@ -83,8 +85,11 @@ public class ClickGuiScreen extends Screen {
 	private int pendingKey = GLFW.GLFW_KEY_UNKNOWN;
 	private String conflictMessage = "";
 	private Column dragging;
+	private Module draggingHud;
 	private double dragOffsetX;
 	private double dragOffsetY;
+	private double hudDragOffsetX;
+	private double hudDragOffsetY;
 	private NumberSetting draggingSlider;
 	private Column draggingSliderColumn;
 	private int dialogX;
@@ -175,7 +180,8 @@ public class ClickGuiScreen extends Screen {
 		advanceLayout(deltaSeconds);
 		double layoutX = layoutX(mouseX);
 		double layoutY = layoutY(mouseY);
-		Module hovered = pendingModule == null ? hoveredModule(layoutX, layoutY) : null;
+		boolean overHud = draggingHud != null || moveableHudAt(mouseX, mouseY) != null;
+		Module hovered = pendingModule == null && !overHud ? hoveredModule(layoutX, layoutY) : null;
 		advanceHover(deltaSeconds, hovered, mouseX, mouseY);
 
 		graphics.fill(0, 0, width, height, withAlpha(DIM, openProgress));
@@ -186,6 +192,8 @@ public class ClickGuiScreen extends Screen {
 			drawColumn(graphics, columns.get(i));
 		}
 		graphics.pose().popMatrix();
+		// Raw GUI pixels, same space as the in-game overlay. Drawn after the scaled columns.
+		drawMoveableHud(graphics);
 		drawTopBar(graphics, mouseX, mouseY);
 
 		if (tooltipAlpha > 0.01f && tooltipText != null && !tooltipText.isEmpty()) {
@@ -261,6 +269,32 @@ public class ClickGuiScreen extends Screen {
 			tooltipY = mouseY;
 		}
 		tooltipAlpha = AnimationUtil.lerp(tooltipAlpha, tipTarget, deltaSeconds, TOOLTIP_SPEED);
+	}
+
+	private void drawMoveableHud(GuiGraphicsExtractor graphics) {
+		if (minecraft == null) {
+			return;
+		}
+		Keystrokes keys = ModuleManager.getModule(Keystrokes.class);
+		if (keys != null) {
+			keys.renderPreview(graphics, minecraft, width, height);
+		}
+		TargetHUD target = ModuleManager.getModule(TargetHUD.class);
+		if (target != null) {
+			target.renderPreview(graphics, minecraft, width, height);
+		}
+	}
+
+	private Module moveableHudAt(double mouseX, double mouseY) {
+		TargetHUD target = ModuleManager.getModule(TargetHUD.class);
+		if (target != null && target.containsHud(mouseX, mouseY, width, height)) {
+			return target;
+		}
+		Keystrokes keys = ModuleManager.getModule(Keystrokes.class);
+		if (keys != null && keys.containsHud(mouseX, mouseY, width, height)) {
+			return keys;
+		}
+		return null;
 	}
 
 	private float panelScale() {
@@ -569,6 +603,20 @@ public class ClickGuiScreen extends Screen {
 			return true;
 		}
 
+		Module hud = moveableHudAt(event.x(), event.y());
+		if (hud != null) {
+			if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+				draggingHud = hud;
+				dragging = null;
+				draggingSlider = null;
+				draggingSliderColumn = null;
+				listening = null;
+				hudDragOffsetX = event.x() - hud.anchorX(width);
+				hudDragOffsetY = event.y() - hud.anchorY(height);
+			}
+			return true;
+		}
+
 		double mouseX = layoutX(event.x());
 		double mouseY = layoutY(event.y());
 		for (int i = columns.size() - 1; i >= 0; i--) {
@@ -645,6 +693,12 @@ public class ClickGuiScreen extends Screen {
 		if (pendingModule != null) {
 			return true;
 		}
+		if (draggingHud != null) {
+			int x = (int) Math.round(event.x() - hudDragOffsetX);
+			int y = (int) Math.round(event.y() - hudDragOffsetY);
+			draggingHud.setHudPosition(Module.clampHud(x, draggingHud.hudWidth(), width), Module.clampHud(y, draggingHud.hudHeight(), height));
+			return true;
+		}
 		double mouseX = layoutX(event.x());
 		double mouseY = layoutY(event.y());
 		if (dragging != null) {
@@ -662,8 +716,9 @@ public class ClickGuiScreen extends Screen {
 
 	@Override
 	public boolean mouseReleased(MouseButtonEvent event) {
-		if (dragging != null || draggingSlider != null) {
+		if (dragging != null || draggingHud != null || draggingSlider != null) {
 			dragging = null;
+			draggingHud = null;
 			draggingSlider = null;
 			draggingSliderColumn = null;
 			return true;
@@ -673,7 +728,7 @@ public class ClickGuiScreen extends Screen {
 
 	@Override
 	public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-		if (pendingModule != null) {
+		if (pendingModule != null || moveableHudAt(mouseX, mouseY) != null) {
 			return true;
 		}
 		double layoutMouseX = layoutX(mouseX);
