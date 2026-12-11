@@ -29,11 +29,10 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.BasePressurePlateBlock;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CactusBlock;
-import net.minecraft.world.level.block.CryingObsidianBlock;
 import net.minecraft.world.level.block.FireBlock;
 import net.minecraft.world.level.block.MagmaBlock;
-import net.minecraft.world.level.block.ObsidianBlock;
 import net.minecraft.world.level.block.PointedDripstoneBlock;
 import net.minecraft.world.level.block.PowderSnowBlock;
 import net.minecraft.world.level.block.SoulSandBlock;
@@ -819,7 +818,7 @@ public class AutoBaseFinder extends Module {
 		int obsidian = 0;
 		for (Direction direction : Direction.values()) {
 			BlockState neighbor = mc.level.getBlockState(center.relative(direction));
-			if (neighbor.getBlock() instanceof ObsidianBlock || neighbor.getBlock() instanceof CryingObsidianBlock) {
+			if (neighbor.is(Blocks.OBSIDIAN) || neighbor.is(Blocks.CRYING_OBSIDIAN)) {
 				obsidian++;
 			}
 		}
