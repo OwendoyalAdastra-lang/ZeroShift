@@ -57,16 +57,19 @@ processResources {
 		mustRunAfter(stamp)
 	}
 	def jarName = "zeroshift-26.2-${edition.toLowerCase(Locale.ROOT)}.jar"
+	// 26.2 ships unobfuscated, so Loom does not create remapJar and jar is the final archive.
+	// Capture the providers here. Reading tasks inside doLast breaks the configuration cache.
+	def outputTask = tasks.names.contains("remapJar") ? "remapJar" : "jar"
+	def producedFile = tasks.named(outputTask, AbstractArchiveTask).flatMap { it.archiveFile }
+	def destFile = layout.buildDirectory.file("libs/${jarName}")
 	tasks.register("build${suffix}") {
 		group = "build"
 		description = "Write ${edition} into zeroshift-edition.txt and copy build/libs/${jarName}."
 		dependsOn(stamp)
-		// 26.2 ships unobfuscated, so Loom does not create remapJar and jar is the final archive.
-		def outputTask = tasks.names.contains("remapJar") ? "remapJar" : "jar"
 		dependsOn(outputTask)
 		doLast {
-			def produced = tasks.named(outputTask).get().archiveFile.get().asFile
-			def dest = layout.buildDirectory.file("libs/${jarName}").get().asFile
+			def produced = producedFile.get().asFile
+			def dest = destFile.get().asFile
 			dest.parentFile.mkdirs()
 			java.nio.file.Files.copy(produced.toPath(), dest.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
 		}
