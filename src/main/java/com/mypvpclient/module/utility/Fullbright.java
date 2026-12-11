@@ -1,6 +1,7 @@
 package com.mypvpclient.module.utility;
 
 import com.mypvpclient.module.Module;
+import com.mypvpclient.setting.NumberSetting;
 import java.lang.reflect.Field;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.OptionInstance;
@@ -11,7 +12,7 @@ import org.lwjgl.glfw.GLFW;
  * The previous value is put back on disable, and options are not saved while boosted.
  */
 public class Fullbright extends Module {
-	private static final double BOOSTED = 16.0;
+	private final NumberSetting gamma = new NumberSetting("Gamma", this, 16.0, 1.0, 16.0, 1.0);
 
 	private static Field valueField;
 	private double previous = 0.5;
@@ -20,13 +21,14 @@ public class Fullbright extends Module {
 	public Fullbright() {
 		super("Fullbright", Category.UTILITY, GLFW.GLFW_KEY_B);
 		setDescription("Boosts gamma to see clearly in dark caves and arenas.");
+		addSetting(gamma);
 	}
 
 	@Override
 	public void onEnable() {
-		OptionInstance<Double> gamma = Minecraft.getInstance().options.gamma();
-		previous = gamma.get();
-		writeGamma(gamma, BOOSTED);
+		OptionInstance<Double> option = Minecraft.getInstance().options.gamma();
+		previous = option.get();
+		writeGamma(option, gamma.getValue());
 		applied = true;
 	}
 
@@ -44,9 +46,9 @@ public class Fullbright extends Module {
 		if (!applied) {
 			return;
 		}
-		OptionInstance<Double> gamma = Minecraft.getInstance().options.gamma();
-		if (gamma.get() != BOOSTED) {
-			writeGamma(gamma, BOOSTED);
+		OptionInstance<Double> option = Minecraft.getInstance().options.gamma();
+		if (option.get() != gamma.getValue()) {
+			writeGamma(option, gamma.getValue());
 		}
 	}
 

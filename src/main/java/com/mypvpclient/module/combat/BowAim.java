@@ -13,6 +13,7 @@ import net.minecraft.world.item.BowItem;
 import net.minecraft.world.item.CrossbowItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
@@ -102,7 +103,8 @@ public class BowAim extends Module {
 		Vec3 eyes = mc.player.getEyePosition();
 		LivingEntity closest = null;
 		double closestDistance = reachSqr;
-		for (Entity entity : mc.level.entitiesForRendering()) {
+		AABB area = mc.player.getBoundingBox().inflate(RANGE);
+		for (Entity entity : mc.level.getEntities(mc.player, area, candidate -> candidate instanceof LivingEntity)) {
 			if (!(entity instanceof LivingEntity living) || living == mc.player || living.isDeadOrDying() || living.isSpectator() || living.isInvisibleTo(mc.player)) {
 				continue;
 			}

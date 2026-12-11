@@ -65,11 +65,14 @@ public class Tracers extends Module {
 			double x = Mth.lerp(partial, player.xOld, player.getX());
 			double y = Mth.lerp(partial, player.yOld, player.getY()) + player.getBbHeight() * 0.5;
 			double z = Mth.lerp(partial, player.zOld, player.getZ());
-			Vec3 center = new Vec3(x, y, z);
-			double distanceSqr = camera.pos.distanceToSqr(center);
+			double dx = x - camera.pos.x;
+			double dy = y - camera.pos.y;
+			double dz = z - camera.pos.z;
+			double distanceSqr = dx * dx + dy * dy + dz * dz;
 			if (distanceSqr > maxSqr) {
 				continue;
 			}
+			Vec3 center = new Vec3(x, y, z);
 			Gizmos.line(start, center, colorFor(Math.sqrt(distanceSqr), max), LINE_WIDTH).setAlwaysOnTop();
 		}
 	}

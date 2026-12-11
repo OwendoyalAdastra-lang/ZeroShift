@@ -1,6 +1,7 @@
 package com.mypvpclient.module.render;
 
 import com.mypvpclient.module.Module;
+import com.mypvpclient.setting.BooleanSetting;
 import com.mypvpclient.ui.ClickGuiScreen;
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -21,6 +22,7 @@ public class Keystrokes extends Module {
 	private static final int WIDTH = KEY * 3 + GAP * 2;
 	private static final int HEIGHT = (KEY + GAP) * 2 + 16 + GAP + KEY;
 
+	private final BooleanSetting showCps = new BooleanSetting("Show CPS", this, true);
 	private final Deque<Long> leftClicks = new ArrayDeque<>();
 	private final Deque<Long> rightClicks = new ArrayDeque<>();
 	private boolean hooked;
@@ -31,6 +33,7 @@ public class Keystrokes extends Module {
 	public Keystrokes() {
 		super("Keystrokes", Category.RENDER, GLFW.GLFW_KEY_UNKNOWN);
 		setDescription("Displays live WASD, Space, and LMB/RMB CPS boxes. Drag the widget in the ClickGUI.");
+		addSetting(showCps);
 	}
 
 	@Override
@@ -96,8 +99,10 @@ public class Keystrokes extends Module {
 		drawKey(graphics, mc, x, barY, WIDTH, 16, "SPACE", mc.options.keyJump.isDown());
 		int mouseY = barY + 18;
 		int mouseWidth = (WIDTH - GAP) / 2;
-		drawKey(graphics, mc, x, mouseY, mouseWidth, KEY, "LMB", mc.mouseHandler.isLeftPressed(), leftClicks.size());
-		drawKey(graphics, mc, x + mouseWidth + GAP, mouseY, mouseWidth, KEY, "RMB", mc.mouseHandler.isRightPressed(), rightClicks.size());
+		int left = showCps.isEnabled() ? leftClicks.size() : -1;
+		int right = showCps.isEnabled() ? rightClicks.size() : -1;
+		drawKey(graphics, mc, x, mouseY, mouseWidth, KEY, "LMB", mc.mouseHandler.isLeftPressed(), left);
+		drawKey(graphics, mc, x + mouseWidth + GAP, mouseY, mouseWidth, KEY, "RMB", mc.mouseHandler.isRightPressed(), right);
 	}
 
 	private void sampleClicks(Minecraft mc) {

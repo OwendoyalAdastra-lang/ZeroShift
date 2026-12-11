@@ -17,6 +17,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 
@@ -122,10 +123,12 @@ public class KillAura extends Module {
 
 	private List<LivingEntity> collectTargets(Minecraft mc, int limit) {
 		int count = Math.max(1, limit);
-		double reachSqr = range.getValue() * range.getValue();
+		double reach = range.getValue();
+		double reachSqr = reach * reach;
+		AABB area = mc.player.getBoundingBox().inflate(reach);
 		ArrayList<LivingEntity> found = new ArrayList<>();
-		for (Entity entity : mc.level.entitiesForRendering()) {
-			if (!(entity instanceof LivingEntity living) || living == mc.player || living instanceof ArmorStand) {
+		for (Entity entity : mc.level.getEntities(mc.player, area, candidate -> candidate instanceof LivingEntity)) {
+			if (!(entity instanceof LivingEntity living) || living instanceof ArmorStand) {
 				continue;
 			}
 			if (!stillHere(mc, living) || living.isSpectator()) {
@@ -138,9 +141,11 @@ public class KillAura extends Module {
 				found.add(living);
 			}
 		}
-		found.sort((left, right) -> Double.compare(mc.player.distanceToSqr(left), mc.player.distanceToSqr(right)));
+		if (found.size() > 1) {
+			found.sort((left, right) -> Double.compare(mc.player.distanceToSqr(left), mc.player.distanceToSqr(right)));
+		}
 		if (found.size() > count) {
-			return new ArrayList<>(found.subList(0, count));
+			found.subList(count, found.size()).clear();
 		}
 		return found;
 	}

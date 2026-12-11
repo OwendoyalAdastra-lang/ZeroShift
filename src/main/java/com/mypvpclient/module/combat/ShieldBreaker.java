@@ -2,6 +2,7 @@ package com.mypvpclient.module.combat;
 
 import com.mypvpclient.module.Module;
 import com.mypvpclient.module.ModuleManager;
+import com.mypvpclient.setting.NumberSetting;
 import com.mypvpclient.util.FriendManager;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -13,12 +14,14 @@ import net.minecraft.world.item.ItemStack;
 import org.lwjgl.glfw.GLFW;
 
 public class ShieldBreaker extends Module {
+	private final NumberSetting holdTicks = new NumberSetting("Hold Ticks", this, 1.0, 1.0, 5.0, 1.0);
 	private int previousSlot = -1;
 	private int restoreIn;
 
 	public ShieldBreaker() {
 		super("ShieldBreaker", Category.COMBAT, GLFW.GLFW_KEY_UNKNOWN);
 		setDescription("Swaps to an Axe to disable an enemy's raised shield, then swaps back.");
+		addSetting(holdTicks);
 	}
 
 	public static void onAttack(LocalPlayer player, Entity target) {
@@ -61,7 +64,7 @@ public class ShieldBreaker extends Module {
 		}
 		previousSlot = inventory.getSelectedSlot();
 		inventory.setSelectedSlot(axe);
-		restoreIn = 1;
+		restoreIn = (int) holdTicks.getValue();
 	}
 
 	private void restoreNow() {

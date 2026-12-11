@@ -7,6 +7,7 @@ code that touches Tk widgets.
 
 import hashlib
 import json
+import math
 import os
 import queue
 import re
@@ -16,6 +17,7 @@ import subprocess
 import sys
 import threading
 import time
+import tkinter as tk
 import uuid
 import webbrowser
 from pathlib import Path
@@ -87,10 +89,6 @@ NAV_ITEMS = (
     ("accounts", "☺", "Accounts"),
 )
 RESOLUTIONS = ("Default", "1280×720", "1600×900", "1920×1080", "2560×1440", "Custom")
-JAVA_CANDIDATES = (
-    Path("/opt/homebrew/opt/openjdk@25"),
-    Path("/usr/local/opt/openjdk@25"),
-)
 GITHUB_HEADERS = {
     "Accept": "application/vnd.github+json",
     "User-Agent": "mypvpclient-launcher",
@@ -127,14 +125,209 @@ def minecraft_directory() -> Path:
     try:
         return Path(minecraft_launcher_lib.utils.get_minecraft_directory())
     except Exception:
-        return Path.home() / "Library" / "Application Support" / "minecraft"
+        if os.name == "nt":
+            appdata = os.environ.get("APPDATA")
+            if appdata:
+                return Path(appdata) / ".minecraft"
+            return Path.home() / "AppData" / "Roaming" / ".minecraft"
+        if sys.platform == "darwin":
+            return Path.home() / "Library" / "Application Support" / "minecraft"
+        return Path.home() / ".minecraft"
+
+
+def java_executable_name() -> str:
+    return "java.exe" if os.name == "nt" else "java"
+
+
+def java_binary(home: Path) -> Path:
+    return home / "bin" / java_executable_name()
+
+
+def _java_major(binary: Path) -> int | None:
+    try:
+        completed = subprocess.run(
+            [str(binary), "-version"],
+            capture_output=True,
+            text=True,
+            timeout=8,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    match = re.search(r'version "(\d+)', (completed.stderr or "") + (completed.stdout or ""))
+    if not match:
+        return None
+    return int(match.group(1))
+
+
+def _home_if_java25(home: Path) -> Path | None:
+    binary = java_binary(home)
+    if not binary.is_file():
+        return None
+    major = _java_major(binary)
+    if major is None or major < 25:
+        return None
+    return home
+
+
+def _prefer_java25(paths: list[Path]) -> list[Path]:
+    return sorted(paths, key=lambda path: ("25" not in path.name, path.name))
+
+
+def _jdk_bundle_homes(root: Path) -> list[Path]:
+    if not root.is_dir():
+        return []
+    homes = [bundle / "Contents" / "Home" for bundle in root.glob("*.jdk") if bundle.is_dir()]
+    return _prefer_java25(homes)
+
+
+def _windows_jdk_homes() -> list[Path]:
+    roots: list[Path] = []
+    for key in ("ProgramFiles", "ProgramFiles(x86)"):
+        value = os.environ.get(key)
+        if value:
+            roots.append(Path(value))
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        roots.append(Path(local) / "Programs")
+    patterns = (
+        "Java/jdk-25*",
+        "Eclipse Adoptium/jdk-25*",
+        "Microsoft/jdk-25*",
+        "Amazon Corretto/jdk25*",
+        "Java/jdk-2*",
+        "Eclipse Adoptium/jdk-2*",
+        "Microsoft/jdk-2*",
+        "Amazon Corretto/jdk2*",
+    )
+    homes: list[Path] = []
+    for root in roots:
+        for pattern in patterns:
+            if root.is_dir():
+                homes.extend(path for path in root.glob(pattern) if path.is_dir())
+    return _prefer_java25(homes)
+
+
+def _linux_jdk_homes() -> list[Path]:
+    named = [
+        Path("/usr/lib/jvm/java-25-openjdk"),
+        Path("/usr/lib/jvm/java-25-openjdk-amd64"),
+        Path("/usr/lib/jvm/java-25-openjdk-arm64"),
+        Path("/usr/lib/jvm/jdk-25"),
+        Path("/usr/lib/jvm/java-25"),
+        Path("/usr/lib/jvm/temurin-25-jdk"),
+        Path.home() / ".sdkman" / "candidates" / "java" / "current",
+    ]
+    jvm = Path("/usr/lib/jvm")
+    if jvm.is_dir():
+        named.extend(child for child in jvm.iterdir() if child.is_dir())
+    return _prefer_java25(named)
+
+
+def java_candidates() -> list[Path]:
+    homes: list[Path] = []
+    env_home = os.environ.get("JAVA_HOME")
+    if env_home:
+        homes.append(Path(env_home))
+    if sys.platform == "darwin":
+        homes.extend(
+            [
+                Path("/opt/homebrew/opt/openjdk@25"),
+                Path("/usr/local/opt/openjdk@25"),
+                Path("/opt/homebrew/opt/openjdk"),
+                Path("/usr/local/opt/openjdk"),
+            ]
+        )
+        homes.extend(_jdk_bundle_homes(Path("/Library/Java/JavaVirtualMachines")))
+        homes.extend(_jdk_bundle_homes(Path.home() / "Library" / "Java" / "JavaVirtualMachines"))
+    elif os.name == "nt":
+        homes.extend(_windows_jdk_homes())
+    else:
+        homes.extend(_linux_jdk_homes())
+    return homes
+
+
+def _java_on_path() -> Path | None:
+    found = shutil.which("java.exe" if os.name == "nt" else "java")
+    if not found:
+        return None
+    binary = Path(found).resolve()
+    # macOS ships a stub here that opens an install dialog when no JDK is present.
+    if sys.platform == "darwin" and str(binary) == "/usr/bin/java":
+        return None
+    return _home_if_java25(binary.parent.parent)
 
 
 def java_home() -> Path | None:
-    for candidate in JAVA_CANDIDATES:
-        if (candidate / "bin" / "java").is_file():
-            return candidate
-    return None
+    seen: set[str] = set()
+    for candidate in java_candidates():
+        key = str(candidate)
+        if key in seen:
+            continue
+        seen.add(key)
+        found = _home_if_java25(candidate)
+        if found is not None:
+            return found
+    return _java_on_path()
+
+
+def gradle_invocation() -> tuple[list[str] | str, bool] | None:
+    """Build command for this operating system. The bool is subprocess shell=."""
+    if os.name == "nt":
+        if not (PROJECT / "gradlew.bat").is_file():
+            return None
+        return ("gradlew.bat build --no-daemon", True)
+    script = PROJECT / "gradlew"
+    if not script.is_file():
+        return None
+    if os.access(script, os.X_OK):
+        return ([str(script), "build", "--no-daemon"], False)
+    return (["/bin/sh", str(script), "build", "--no-daemon"], False)
+
+
+def open_official_minecraft() -> str | None:
+    """Start the official Minecraft launcher. Returns a message when it cannot."""
+    try:
+        if sys.platform == "darwin":
+            subprocess.Popen(["open", "-a", "Minecraft"])
+            return None
+        if os.name == "nt":
+            local = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local")))
+            program = Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+            candidates = (
+                local / "Programs" / "minecraft-launcher" / "Minecraft Launcher.exe",
+                local / "Programs" / "Minecraft Launcher" / "MinecraftLauncher.exe",
+                program / "Minecraft Launcher" / "MinecraftLauncher.exe",
+            )
+            for path in candidates:
+                if path.is_file():
+                    subprocess.Popen([str(path)])
+                    return None
+            return "The official Minecraft launcher was not found. Install it from minecraft.net."
+        found = shutil.which("minecraft-launcher")
+        if found:
+            subprocess.Popen([found])
+            return None
+        for path in (
+            Path("/usr/bin/minecraft-launcher"),
+            Path("/opt/minecraft-launcher/minecraft-launcher"),
+            Path.home() / ".minecraft" / "launcher" / "minecraft-launcher",
+        ):
+            if path.is_file() and os.access(path, os.X_OK):
+                subprocess.Popen([str(path)])
+                return None
+        if shutil.which("flatpak"):
+            listed = subprocess.run(
+                ["flatpak", "info", "com.mojang.Minecraft"],
+                capture_output=True,
+                text=True,
+                timeout=8,
+            )
+            if listed.returncode == 0:
+                subprocess.Popen(["flatpak", "run", "com.mojang.Minecraft"])
+                return None
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return f"The official Minecraft launcher could not be opened: {error}"
+    return "The official Minecraft launcher was not found. Install it from minecraft.net."
 
 
 def version_key(text: str) -> tuple:
@@ -221,6 +414,35 @@ def mix(base: str, tint: str, amount: float) -> str:
     return f"#{channels[0]:02X}{channels[1]:02X}{channels[2]:02X}"
 
 
+def ease_out_cubic(t: float) -> float:
+    clamped = 0.0 if t < 0 else 1.0 if t > 1 else t
+    return 1 - (1 - clamped) ** 3
+
+
+def paint_glow(canvas: tk.Canvas, width: int, height: int, accent: str, phase: float, background: str) -> None:
+    """Soft drifting lights. Drawn as nested ovals because Tk has no per-pixel alpha."""
+    canvas.delete("glow")
+    if width < 8 or height < 8:
+        return
+    spots = (
+        (0.18 + 0.10 * math.sin(phase * 0.31), 0.35, max(width, height) * 0.42),
+        (0.78 + 0.08 * math.cos(phase * 0.23), 0.15, max(width, height) * 0.28),
+        (0.52 + 0.12 * math.sin(phase * 0.19 + 1.4), 0.85, max(width, height) * 0.36),
+    )
+    for cx, cy, radius in spots:
+        x = cx * width
+        y = cy * height
+        for ring in range(6, 0, -1):
+            scale = ring / 6
+            amount = 0.03 + 0.20 * (1 - scale) ** 2
+            color = mix(background, accent, amount)
+            reach = radius * (0.35 + scale)
+            canvas.create_oval(x - reach, y - reach, x + reach, y + reach, fill=color, outline="", tags="glow")
+    line = (phase * 36) % (width + 90) - 45
+    canvas.create_rectangle(0, height - 2, width, height, fill=mix(background, accent, 0.28), outline="", tags="glow")
+    canvas.create_rectangle(line, height - 2, line + 64, height, fill=accent, outline="", tags="glow")
+
+
 def contrast_text(value: str) -> str:
     red, green, blue = hex_rgb(value)
     luminance = (0.299 * red + 0.587 * green + 0.114 * blue) / 255
@@ -277,7 +499,19 @@ class LauncherApp(ctk.CTk):
         self.wrapping = []
         self.nav_buttons = {}
         self.pages = {}
-        self.page = "play"
+        self.page = ""
+        self._rise_from = 0.0
+        self._rise_started = time.perf_counter()
+        self._pill_y = 0.0
+        self._pill_from = 0.0
+        self._pill_started = time.perf_counter()
+        self._progress_shown = 0.0
+        self._progress_target = 0.0
+        self._log_h = 0.0
+        self._log_target_h = 0.0
+        self._glow = ""
+        self._rail_h = 22
+        self._motion_alive = True
         self._wrap = 0
         self._server_sig = None
         self._server_cols = 0
@@ -316,6 +550,8 @@ class LauncherApp(ctk.CTk):
         self.content.grid_columnconfigure(0, weight=1)
         self.content.grid_rowconfigure(0, weight=1)
         self.content.bind("<Configure>", self.on_content_resize)
+        self.stage = ctk.CTkFrame(self.content, fg_color=BG, corner_radius=0)
+        self.stage.place(x=0, y=0, relwidth=1, relheight=1)
 
         self.build_sidebar()
         self.build_play()
@@ -332,6 +568,7 @@ class LauncherApp(ctk.CTk):
         self.show_page("play")
         self.after(120, self.render_servers)
         self.after(100, self.poll_events)
+        self.after(16, self._motion_tick)
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self.save_config()
         threading.Thread(target=self.install_builtin_fabric, daemon=True).start()
@@ -456,6 +693,9 @@ class LauncherApp(ctk.CTk):
 
         nav = ctk.CTkFrame(self.sidebar, fg_color="transparent")
         nav.pack(fill="x", padx=12)
+        self.nav = nav
+        self.nav_rail = ctk.CTkFrame(self.sidebar, width=3, height=22, corner_radius=2, fg_color=self.accent)
+        self.nav_rail.place(x=8, y=0)
         for key, icon, label in NAV_ITEMS:
             button = ctk.CTkButton(
                 nav,
@@ -527,7 +767,7 @@ class LauncherApp(ctk.CTk):
         self.loader_label.pack(anchor="w", padx=6, pady=(10, 0))
 
     def build_play(self):
-        page = ctk.CTkFrame(self.content, fg_color=BG, corner_radius=0)
+        page = ctk.CTkFrame(self.stage, fg_color=BG, corner_radius=0)
         page.grid_columnconfigure(0, weight=3)
         page.grid_columnconfigure(1, weight=2)
         page.grid_rowconfigure(0, weight=1)
@@ -541,7 +781,9 @@ class LauncherApp(ctk.CTk):
         head = ctk.CTkFrame(hero, fg_color="transparent")
         head.grid(row=0, column=0, sticky="ew", padx=22, pady=(20, 0))
         head.grid_columnconfigure(0, weight=1)
-        self.eyebrow(head, "VERSION").grid(row=0, column=0, sticky="w")
+        self.hero_wash = tk.Canvas(head, height=78, highlightthickness=0, bd=0, bg=CARD)
+        self.hero_wash.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 10))
+        self.eyebrow(head, "VERSION").grid(row=1, column=0, sticky="w")
         self.version_menu = ctk.CTkOptionMenu(
             head,
             values=[version_label(version) for version in GAME_VERSIONS],
@@ -559,7 +801,7 @@ class LauncherApp(ctk.CTk):
             dynamic_resizing=False,
             command=self.on_game_version,
         )
-        self.version_menu.grid(row=0, column=1, sticky="e")
+        self.version_menu.grid(row=1, column=1, sticky="e")
         self.version_menu.set(version_label(self.game_version))
         self.version_hero = ctk.CTkLabel(
             head,
@@ -568,7 +810,7 @@ class LauncherApp(ctk.CTk):
             font=ctk.CTkFont(size=52, weight="bold"),
             anchor="w",
         )
-        self.version_hero.grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        self.version_hero.grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
 
         meta = ctk.CTkFrame(hero, fg_color=RAISED, corner_radius=12)
         meta.grid(row=1, column=0, sticky="ew", padx=22, pady=(16, 0))
@@ -660,7 +902,7 @@ class LauncherApp(ctk.CTk):
         self.server_grid.bind("<Configure>", self.on_server_resize, add="+")
 
     def build_mods(self):
-        page = ctk.CTkFrame(self.content, fg_color=BG, corner_radius=0)
+        page = ctk.CTkFrame(self.stage, fg_color=BG, corner_radius=0)
         page.grid_columnconfigure(0, weight=1)
         page.grid_rowconfigure(2, weight=1)
         self.pages["mods"] = page
@@ -719,7 +961,7 @@ class LauncherApp(ctk.CTk):
 
     def build_settings(self):
         page = ctk.CTkScrollableFrame(
-            self.content,
+            self.stage,
             fg_color=BG,
             scrollbar_button_color=GLASS,
             scrollbar_button_hover_color=MUTED,
@@ -878,7 +1120,7 @@ class LauncherApp(ctk.CTk):
         self.ghost_button(custom, "Apply", self.on_custom_accent, width=88, height=36).grid(row=0, column=1)
 
     def build_accounts(self):
-        page = ctk.CTkFrame(self.content, fg_color=BG, corner_radius=0)
+        page = ctk.CTkFrame(self.stage, fg_color=BG, corner_radius=0)
         page.grid_columnconfigure(0, weight=1)
         self.pages["accounts"] = page
         ctk.CTkLabel(page, text="Accounts", text_color=TEXT, font=ctk.CTkFont(size=28, weight="bold"), anchor="w").grid(
@@ -1003,25 +1245,92 @@ class LauncherApp(ctk.CTk):
 
     def set_log_open(self, opened: bool):
         self.log_open = opened
+        self._log_target_h = 108.0 if opened else 0.0
         if opened:
+            self.log.configure(height=1)
             self.log.grid()
             self.log_toggle.configure(text="Hide")
         else:
-            self.log.grid_remove()
             self.log_toggle.configure(text="Show")
 
     def show_page(self, name: str):
+        if name not in self.pages:
+            return
+        previous = self.page
+        changed = name != previous
         self.page = name
-        self.pages[name].grid(row=0, column=0, sticky="nsew")
+        incoming = self.pages[name]
         for key, frame in self.pages.items():
             if key != name:
-                frame.grid_remove()
+                frame.place_forget()
+        self._rise_from = 22.0 if changed else 0.0
+        self._rise_started = time.perf_counter()
+        incoming.place(x=0, y=int(self._rise_from), relwidth=1, relheight=1)
+        if previous == "":
+            self.update_idletasks()
+            first = self.nav_buttons.get(name)
+            if first is not None and first.winfo_height() > 10:
+                rail_h = max(18, first.winfo_height() - 16)
+                self._pill_y = float(self.nav.winfo_y() + first.winfo_y() + (first.winfo_height() - rail_h) / 2)
+        self._pill_from = self._pill_y
+        self._pill_started = time.perf_counter()
         self.apply_accent()
         if name == "accounts":
             self.refresh_account()
         if name == "play":
             self.refresh_hero_meta()
             self.refresh_readiness()
+
+    def _motion_tick(self):
+        if not self._motion_alive:
+            return
+        now = time.perf_counter()
+        page = self.pages.get(self.page)
+        if page is not None and self._rise_from:
+            span = min(1.0, (now - self._rise_started) / 0.43)
+            y = self._rise_from * (1 - ease_out_cubic(span))
+            page.place(x=0, y=int(round(y)), relwidth=1, relheight=1)
+            if span >= 1:
+                self._rise_from = 0.0
+        button = self.nav_buttons.get(self.page)
+        if button is not None and button.winfo_height() > 10:
+            rail_h = max(18, button.winfo_height() - 16)
+            target = float(self.nav.winfo_y() + button.winfo_y() + (button.winfo_height() - rail_h) / 2)
+            if min(1.0, (now - self._pill_started) / 0.43) >= 1 and abs(target - self._pill_y) > 1.5:
+                self._pill_from = self._pill_y
+                self._pill_started = now
+            span = min(1.0, (now - self._pill_started) / 0.43)
+            self._pill_y = self._pill_from + (target - self._pill_from) * ease_out_cubic(span)
+            if rail_h != self._rail_h:
+                self._rail_h = rail_h
+                self.nav_rail.configure(height=rail_h)
+            self.nav_rail.place(x=8, y=int(round(self._pill_y)))
+        if not self._spinning:
+            delta = self._progress_target - self._progress_shown
+            if abs(delta) > 0.001:
+                self._progress_shown += delta * 0.18
+                if abs(self._progress_target - self._progress_shown) < 0.002:
+                    self._progress_shown = self._progress_target
+                self.progress.set(self._progress_shown)
+        if hasattr(self, "hero_wash"):
+            width = self.hero_wash.winfo_width()
+            height = self.hero_wash.winfo_height()
+            paint_glow(self.hero_wash, width, height, self.accent, now, CARD)
+        if not self.busy:
+            wave = 0.5 + 0.5 * math.sin(now * 1.7)
+            glow = mix(self.accent, "#F4F7FB", 0.12 + 0.38 * wave)
+            if glow != self._glow:
+                self._glow = glow
+                self.launch_button.configure(border_width=1, border_color=glow)
+                self.status_dot.configure(text_color=mix(self.accent, CARD, 0.5 * (1 - wave)))
+        if self.log_open or self._log_h > 1:
+            self._log_h += (self._log_target_h - self._log_h) * 0.22
+            if self._log_target_h == 0 and self._log_h < 1.5:
+                self._log_h = 0
+                self.log.grid_remove()
+            else:
+                self.log.configure(height=max(1, int(self._log_h)))
+        self.after(16, self._motion_tick)
 
     def apply_accent(self):
         accent = self.accent
@@ -1046,10 +1355,11 @@ class LauncherApp(ctk.CTk):
         self.style_sign_in_button(accent, hover, ink)
         if not self.busy:
             self.status_dot.configure(text_color=accent)
+        self.nav_rail.configure(fg_color=accent)
         active_bg = mix(SIDEBAR, accent, 0.28)
         for key, button in self.nav_buttons.items():
             if key == self.page:
-                button.configure(fg_color=active_bg, hover_color=mix(SIDEBAR, accent, 0.4), text_color=accent)
+                button.configure(fg_color=active_bg, hover_color=mix(SIDEBAR, accent, 0.42), text_color=accent)
             else:
                 button.configure(fg_color="transparent", hover_color=HOVER, text_color=MUTED)
         for color, button in self.swatches:
@@ -1190,7 +1500,7 @@ class LauncherApp(ctk.CTk):
             self._spinning = False
             self.progress.configure(mode="determinate", progress_color=self.accent)
         bounded = max(0.0, min(1.0, float(fraction)))
-        self.progress.set(bounded)
+        self._progress_target = bounded
         if label:
             self.status.configure(text=label[:180])
         if bounded > 0:
@@ -1251,8 +1561,11 @@ class LauncherApp(ctk.CTk):
                 self.progress.stop()
                 self._spinning = False
             self.progress.configure(mode="determinate", progress_color=RAISED)
+            self._progress_target = 0.0
+            self._progress_shown = 0.0
             self.progress.set(0)
             self.percent_label.configure(text="")
+            self._glow = ""
 
     def on_build(self):
         if self.busy:
@@ -1264,26 +1577,26 @@ class LauncherApp(ctk.CTk):
     def build_worker(self):
         try:
             self.mods_dir.mkdir(parents=True, exist_ok=True)
-            gradlew = PROJECT / "gradlew"
-            if not gradlew.is_file():
+            invocation = gradle_invocation()
+            if invocation is None:
                 self.push(
-                    "No ./gradlew in the project. gradle/wrapper/gradle-wrapper.properties is there, "
-                    "but the wrapper scripts are not. From the project folder run `gradle wrapper`, then click Build again."
+                    "The Gradle wrapper is missing. gradle/wrapper/gradle-wrapper.properties is there, "
+                    "but gradlew and gradlew.bat are not. From the project folder run `gradle wrapper`, then click Build again."
                 )
                 return
-            command = [str(gradlew), "build", "--no-daemon"]
-            if not os.access(gradlew, os.X_OK):
-                command = ["/bin/bash", str(gradlew), "build", "--no-daemon"]
+            command, use_shell = invocation
             env = os.environ.copy()
             home = java_home()
             if home is not None:
                 env["JAVA_HOME"] = str(home)
+                env["PATH"] = str(home / "bin") + os.pathsep + env.get("PATH", "")
             completed = subprocess.run(
                 command,
                 cwd=PROJECT,
                 env=env,
                 text=True,
                 capture_output=True,
+                shell=use_shell,
             )
             tail = (completed.stdout + "\n" + completed.stderr).strip().splitlines()
             if tail:
@@ -1747,7 +2060,7 @@ class LauncherApp(ctk.CTk):
         if not raw:
             return []
         try:
-            parts = shlex.split(raw, posix=True)
+            parts = shlex.split(raw, posix=os.name != "nt")
         except ValueError as error:
             raise ValueError(f"JVM arguments: {error}") from error
         cleaned = []
@@ -1825,7 +2138,9 @@ class LauncherApp(ctk.CTk):
                 "username": username,
                 "uuid": player_uuid,
                 "token": token,
-                "jvmArguments": [f"-Xmx{ram}G", *extra_jvm],
+                # IPv6 TLS to the local web filter never finishes, so the Mojang blocklist
+                # download hangs and every multiplayer join stays on Connecting.
+                "jvmArguments": [f"-Xmx{ram}G", "-Djava.net.preferIPv4Stack=true", *extra_jvm],
                 "launcherName": "ZeroShift Launcher",
                 "launcherVersion": local_mod_version(),
                 "gameDirectory": str(self.mc_dir),
@@ -1844,9 +2159,9 @@ class LauncherApp(ctk.CTk):
                     joined = f"{host}:{port}"
             home = java_home()
             if home is not None:
-                options["executablePath"] = str(home / "bin" / "java")
+                options["executablePath"] = str(java_binary(home))
             else:
-                self.push("Java 25 was not found at the Homebrew path. Launch will use whatever java is on PATH.")
+                self.push("Java 25 was not found. Launch will use whatever java is on PATH. Minecraft 26.2 needs Java 25 or newer.")
             command = minecraft_launcher_lib.command.get_minecraft_command(
                 self.fabric_version_id(),
                 str(self.mc_dir),
@@ -2026,10 +2341,14 @@ class LauncherApp(ctk.CTk):
             self.push(f"Using offline profile {identity.name}. Online servers will reject it.")
 
     def on_open_official(self):
-        subprocess.Popen(["open", "-a", "Minecraft"])
+        problem = open_official_minecraft()
+        if problem:
+            self.push(problem)
+            return
         self.push("Opened the official Minecraft launcher.")
 
     def on_close(self):
+        self._motion_alive = False
         try:
             self.save_config()
         except OSError:

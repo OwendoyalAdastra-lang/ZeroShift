@@ -18,7 +18,7 @@ public class GameRendererMixin {
 	@Inject(method = "bobHurt", at = @At("HEAD"), cancellable = true)
 	private void mypvpclient$noHurtCam(CameraRenderState state, PoseStack poseStack, CallbackInfo ci) {
 		NoHurtCam noHurtCam = ModuleManager.getModule(NoHurtCam.class);
-		if (noHurtCam != null && noHurtCam.isEnabled()) {
+		if (noHurtCam != null && noHurtCam.isEnabled() && noHurtCam.cancelsShake()) {
 			ci.cancel();
 		}
 	}

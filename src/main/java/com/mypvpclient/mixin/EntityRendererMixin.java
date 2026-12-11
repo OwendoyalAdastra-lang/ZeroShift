@@ -2,6 +2,7 @@ package com.mypvpclient.mixin;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mypvpclient.module.ModuleManager;
+import com.mypvpclient.module.render.ESP;
 import com.mypvpclient.module.render.NameTags;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.entity.EntityRenderer;
@@ -23,6 +24,13 @@ public class EntityRendererMixin {
 		NameTags nameTags = ModuleManager.getModule(NameTags.class);
 		if (nameTags != null) {
 			nameTags.extract(entity, state, partialTick);
+		}
+		ESP esp = ModuleManager.getModule(ESP.class);
+		if (esp != null) {
+			int color = esp.outlineColor(entity);
+			if (color != 0) {
+				state.outlineColor = color;
+			}
 		}
 	}
 

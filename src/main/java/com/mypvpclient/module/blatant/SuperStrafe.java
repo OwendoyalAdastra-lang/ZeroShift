@@ -8,6 +8,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 
@@ -86,7 +87,8 @@ public class SuperStrafe extends Module {
 
 	private static boolean hasCombatTarget(Minecraft mc) {
 		double maxSqr = COMBAT_RANGE * COMBAT_RANGE;
-		for (Entity entity : mc.level.entitiesForRendering()) {
+		AABB area = mc.player.getBoundingBox().inflate(COMBAT_RANGE);
+		for (Entity entity : mc.level.getEntities(mc.player, area, candidate -> candidate instanceof LivingEntity)) {
 			if (!(entity instanceof LivingEntity living) || living == mc.player || living instanceof ArmorStand) {
 				continue;
 			}

@@ -1,6 +1,8 @@
 package com.mypvpclient.module.movement;
 
 import com.mypvpclient.module.Module;
+import com.mypvpclient.setting.BooleanSetting;
+import com.mypvpclient.setting.NumberSetting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -12,9 +14,14 @@ import org.lwjgl.glfw.GLFW;
 public class Anchor extends Module {
 	private static final Direction[] SIDES = {Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST};
 
+	private final NumberSetting searchDepth = new NumberSetting("Search Depth", this, 5.0, 1.0, 8.0, 1.0);
+	private final BooleanSetting cryingObsidian = new BooleanSetting("Crying Obsidian", this, false);
+
 	public Anchor() {
 		super("Anchor", Category.MOVEMENT, GLFW.GLFW_KEY_N);
 		setDescription("Stops horizontal drift over 1x1 safe holes to drop straight in.");
+		addSetting(searchDepth);
+		addSetting(cryingObsidian);
 	}
 
 	@Override
@@ -25,7 +32,8 @@ public class Anchor extends Module {
 		}
 
 		BlockPos column = mc.player.blockPosition();
-		for (int drop = 0; drop <= 5; drop++) {
+		int depth = (int) searchDepth.getValue();
+		for (int drop = 0; drop <= depth; drop++) {
 			BlockPos cell = column.below(drop);
 			if (!mc.level.getBlockState(cell).isAir()) {
 				return;
@@ -38,7 +46,7 @@ public class Anchor extends Module {
 		}
 	}
 
-	private static boolean isHole(Minecraft mc, BlockPos cell) {
+	private boolean isHole(Minecraft mc, BlockPos cell) {
 		if (!isAnchorBlock(mc.level.getBlockState(cell.below()))) {
 			return false;
 		}
@@ -50,7 +58,10 @@ public class Anchor extends Module {
 		return true;
 	}
 
-	private static boolean isAnchorBlock(BlockState state) {
-		return state.is(Blocks.OBSIDIAN) || state.is(Blocks.BEDROCK);
+	private boolean isAnchorBlock(BlockState state) {
+		if (state.is(Blocks.OBSIDIAN) || state.is(Blocks.BEDROCK)) {
+			return true;
+		}
+		return cryingObsidian.isEnabled() && state.is(Blocks.CRYING_OBSIDIAN);
 	}
 }

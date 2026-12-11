@@ -10,6 +10,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
@@ -113,7 +114,8 @@ public class TargetStrafe extends Module {
 		double maxSqr = maxDistance * maxDistance;
 		LivingEntity closest = null;
 		double closestDistance = maxSqr;
-		for (Entity entity : mc.level.entitiesForRendering()) {
+		AABB area = mc.player.getBoundingBox().inflate(maxDistance);
+		for (Entity entity : mc.level.getEntities(mc.player, area, candidate -> candidate instanceof LivingEntity)) {
 			if (!(entity instanceof LivingEntity living) || !valid(mc, living, maxDistance)) {
 				continue;
 			}

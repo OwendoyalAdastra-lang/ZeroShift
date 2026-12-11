@@ -35,6 +35,9 @@ public final class FriendManager {
 	}
 
 	public static boolean isFriend(String name) {
+		if (FRIENDS.isEmpty()) {
+			return false;
+		}
 		String key = key(name);
 		return !key.isEmpty() && FRIENDS.contains(key);
 	}

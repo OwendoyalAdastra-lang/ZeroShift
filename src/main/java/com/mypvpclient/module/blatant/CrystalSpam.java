@@ -202,7 +202,8 @@ public class CrystalSpam extends Module {
 		EndCrystal best = null;
 		double bestDamage = 0.0;
 		double bestDistance = Double.MAX_VALUE;
-		for (Entity entity : mc.level.entitiesForRendering()) {
+		AABB area = player.getBoundingBox().inflate(reach);
+		for (Entity entity : mc.level.getEntities(player, area, candidate -> candidate instanceof EndCrystal)) {
 			if (!(entity instanceof EndCrystal crystal) || !crystal.isAlive() || crystal.isRemoved()) {
 				continue;
 			}
@@ -303,7 +304,8 @@ public class CrystalSpam extends Module {
 		double reachSqr = reach * reach;
 		LivingEntity best = null;
 		double bestDistance = reachSqr;
-		for (Entity entity : mc.level.entitiesForRendering()) {
+		AABB area = player.getBoundingBox().inflate(reach);
+		for (Entity entity : mc.level.getEntities(player, area, candidate -> candidate instanceof LivingEntity)) {
 			if (!(entity instanceof LivingEntity living) || living == player || living instanceof ArmorStand) {
 				continue;
 			}

@@ -4,6 +4,7 @@ import com.mypvpclient.config.ClientEdition;
 import com.mypvpclient.module.Module;
 import com.mypvpclient.module.ModuleManager;
 import com.mypvpclient.module.combat.ComboCounter;
+import com.mypvpclient.setting.BooleanSetting;
 import com.mypvpclient.util.AnimationUtil;
 import com.mypvpclient.util.AntiCheatDetector;
 import java.util.HashMap;
@@ -22,6 +23,10 @@ public class HUD extends Module {
 	private static final float SLIDE_SPEED = 12.0f;
 	private static final float ROW_HEIGHT = 10.0f;
 
+	private final BooleanSetting showWatermark = new BooleanSetting("Watermark", this, true);
+	private final BooleanSetting showProfile = new BooleanSetting("Profile", this, true);
+	private final BooleanSetting showModules = new BooleanSetting("Module List", this, true);
+	private final BooleanSetting showCombo = new BooleanSetting("Combo", this, true);
 	private final Map<Module, Float> slideProgress = new HashMap<>();
 	private boolean hooked;
 	private long lastFrameNanos;
@@ -29,6 +34,10 @@ public class HUD extends Module {
 	public HUD() {
 		super("HUD", Category.RENDER, GLFW.GLFW_KEY_H, true);
 		setDescription("Displays client watermark and active module list on screen.");
+		addSetting(showWatermark);
+		addSetting(showProfile);
+		addSetting(showModules);
+		addSetting(showCombo);
 	}
 
 	@Override
@@ -47,15 +56,24 @@ public class HUD extends Module {
 				return;
 			}
 			float deltaSeconds = frameDelta();
-			graphics.text(mc.font, ClientEdition.watermark(SharedConstants.getCurrentVersion().name()), 4, 4, WATERMARK);
-			graphics.text(mc.font, "Profile: " + AntiCheatDetector.getProfile().name(), 4, 14, PROFILE);
+			float y = 4.0f;
+			if (showWatermark.isEnabled()) {
+				graphics.text(mc.font, ClientEdition.watermark(SharedConstants.getCurrentVersion().name()), 4, 4, WATERMARK);
+				y = 14.0f;
+			}
+			if (showProfile.isEnabled()) {
+				graphics.text(mc.font, "Profile: " + AntiCheatDetector.getProfile().name(), 4, Math.round(y), PROFILE);
+				y += 12.0f;
+			}
 			ComboCounter combo = ModuleManager.getModule(ComboCounter.class);
-			if (combo != null && combo.isEnabled() && ComboCounter.getCombo() > 0 && mc.getWindow() != null) {
+			if (showCombo.isEnabled() && combo != null && combo.isEnabled() && ComboCounter.getCombo() > 0 && mc.getWindow() != null) {
 				String comboText = "Combo " + ComboCounter.getCombo();
 				int comboX = mc.getWindow().getGuiScaledWidth() - mc.font.width(comboText) - 4;
 				graphics.text(mc.font, comboText, comboX, 4, ACCENT);
 			}
-			float y = 26.0f;
+			if (!showModules.isEnabled()) {
+				return;
+			}
 			for (int i = 0; i < ModuleManager.MODULES.size(); i++) {
 				Module module = ModuleManager.MODULES.get(i);
 				if (!ClientEdition.isModuleAllowed(module)) {
@@ -64,10 +82,19 @@ public class HUD extends Module {
 				float target = module.isEnabled() ? 1.0f : 0.0f;
 				Float current = slideProgress.get(module);
 				if (current == null) {
-					current = target;
+					if (target == 0.0f) {
+						continue;
+					}
+					current = 1.0f;
+					slideProgress.put(module, current);
+				} else if (target == 0.0f && current < 0.01f) {
+					slideProgress.remove(module);
+					continue;
 				}
 				float progress = AnimationUtil.lerp(current, target, deltaSeconds, SLIDE_SPEED);
-				slideProgress.put(module, progress);
+				if (progress != current) {
+					slideProgress.put(module, progress);
+				}
 				if (progress < 0.01f) {
 					continue;
 				}

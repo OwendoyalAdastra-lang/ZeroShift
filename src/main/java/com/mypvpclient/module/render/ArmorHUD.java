@@ -1,6 +1,7 @@
 package com.mypvpclient.module.render;
 
 import com.mypvpclient.module.Module;
+import com.mypvpclient.setting.BooleanSetting;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -15,11 +16,15 @@ public class ArmorHUD extends Module {
 	};
 	private static final int EMPTY = 0x66121218;
 
+	private final BooleanSetting showPercent = new BooleanSetting("Show Percent", this, true);
+	private final BooleanSetting emptySlots = new BooleanSetting("Empty Slots", this, true);
 	private boolean hooked;
 
 	public ArmorHUD() {
 		super("ArmorHUD", Category.RENDER, GLFW.GLFW_KEY_UNKNOWN);
 		setDescription("Displays your worn armor pieces and durability percentages.");
+		addSetting(showPercent);
+		addSetting(emptySlots);
 	}
 
 	@Override
@@ -45,11 +50,14 @@ public class ArmorHUD extends Module {
 			for (int i = 0; i < SLOTS.length; i++) {
 				int slotX = x + i * slot;
 				ItemStack stack = mc.player.getItemBySlot(SLOTS[i]);
+				if (stack.isEmpty() && !emptySlots.isEnabled()) {
+					continue;
+				}
 				graphics.fill(slotX, y, slotX + 16, y + 16, EMPTY);
 				if (!stack.isEmpty()) {
 					graphics.item(stack, slotX, y);
 				}
-				if (stack.isDamageableItem() && stack.getMaxDamage() > 0) {
+				if (showPercent.isEnabled() && stack.isDamageableItem() && stack.getMaxDamage() > 0) {
 					int percent = (stack.getMaxDamage() - stack.getDamageValue()) * 100 / stack.getMaxDamage();
 					String text = percent + "%";
 					int color = percent > 50 ? 0xFF55FF55 : percent > 25 ? 0xFFFFFF55 : 0xFFFF5555;

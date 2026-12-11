@@ -1,6 +1,8 @@
 package com.mypvpclient.module.render;
 
 import com.mypvpclient.module.Module;
+import com.mypvpclient.setting.BooleanSetting;
+import com.mypvpclient.setting.NumberSetting;
 import com.mojang.blaze3d.vertex.PoseStack;
 import java.util.Locale;
 import net.fabricmc.fabric.api.client.rendering.v1.RenderStateDataKey;
@@ -11,6 +13,7 @@ import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
@@ -24,9 +27,16 @@ public class NameTags extends Module {
 
 	private static final float BASE_SCALE = 0.025f;
 
+	private final BooleanSetting showHealth = new BooleanSetting("Show Health", this, true);
+	private final BooleanSetting showDistance = new BooleanSetting("Show Distance", this, true);
+	private final NumberSetting scale = new NumberSetting("Scale", this, 1.0, 0.5, 2.0, 0.1);
+
 	public NameTags() {
 		super("NameTags", Category.RENDER, GLFW.GLFW_KEY_UNKNOWN);
 		setDescription("Renders clear scaled health and distance tags above players.");
+		addSetting(showHealth);
+		addSetting(showDistance);
+		addSetting(scale);
 	}
 
 	public void extract(Entity entity, EntityRenderState state, float partialTick) {
@@ -46,10 +56,13 @@ public class NameTags extends Module {
 		float maxHealth = Math.max(1.0f, player.getMaxHealth());
 		ChatFormatting healthColor = health / maxHealth > 0.6f ? ChatFormatting.GREEN : health / maxHealth > 0.3f ? ChatFormatting.YELLOW : ChatFormatting.RED;
 		double blocks = mc.player.distanceTo(player);
-		Component tag = Component.empty()
-			.append(player.getDisplayName().copy())
-			.append(Component.literal(" " + String.format(Locale.ROOT, "%.1f", health) + " HP").withStyle(healthColor))
-			.append(Component.literal(" " + String.format(Locale.ROOT, "%.1f", blocks) + "m").withStyle(ChatFormatting.AQUA));
+		MutableComponent tag = Component.empty().append(player.getDisplayName().copy());
+		if (showHealth.isEnabled()) {
+			tag.append(Component.literal(" " + String.format(Locale.ROOT, "%.1f", health) + " HP").withStyle(healthColor));
+		}
+		if (showDistance.isEnabled()) {
+			tag.append(Component.literal(" " + String.format(Locale.ROOT, "%.1f", blocks) + "m").withStyle(ChatFormatting.AQUA));
+		}
 
 		Vec3 attachment = player.getAttachments().getNullable(EntityAttachment.NAME_TAG, 0, player.getYRot(partialTick));
 		if (attachment == null) {
@@ -75,7 +88,7 @@ public class NameTags extends Module {
 		}
 
 		float blocks = (float) Math.sqrt(Math.max(0.0, state.distanceToCameraSq));
-		float scale = BASE_SCALE * Mth.clamp(blocks / 12.0f, 1.0f, 2.5f);
+		float scale = BASE_SCALE * (float) this.scale.getValue() * Mth.clamp(blocks / 12.0f, 1.0f, 2.5f);
 		float x = -font.width(state.nameTag) / 2.0f;
 
 		pose.pushPose();

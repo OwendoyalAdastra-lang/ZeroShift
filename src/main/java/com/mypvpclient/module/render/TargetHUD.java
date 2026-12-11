@@ -2,6 +2,7 @@ package com.mypvpclient.module.render;
 
 import com.mypvpclient.module.Module;
 import com.mypvpclient.module.ModuleManager;
+import com.mypvpclient.setting.BooleanSetting;
 import com.mypvpclient.ui.ClickGuiScreen;
 import com.mypvpclient.util.AnimationUtil;
 import java.util.Locale;
@@ -30,6 +31,9 @@ public class TargetHUD extends Module {
 		EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET
 	};
 
+	private final BooleanSetting showDistance = new BooleanSetting("Show Distance", this, true);
+	private final BooleanSetting showArmor = new BooleanSetting("Show Armor", this, true);
+
 	private boolean hooked;
 	private LivingEntity target;
 	private long lastHitNanos;
@@ -39,6 +43,8 @@ public class TargetHUD extends Module {
 	public TargetHUD() {
 		super("TargetHUD", Category.RENDER, GLFW.GLFW_KEY_UNKNOWN);
 		setDescription("Displays your current target's health, armor, and distance. Drag the card in the ClickGUI.");
+		addSetting(showDistance);
+		addSetting(showArmor);
 	}
 
 	@Override
@@ -165,7 +171,9 @@ public class TargetHUD extends Module {
 		graphics.fill(x + CARD_WIDTH - 1, y, x + CARD_WIDTH, y + CARD_HEIGHT, BORDER);
 
 		graphics.text(mc.font, name, x + 6, y + 5, NAME);
-		graphics.text(mc.font, distance, x + CARD_WIDTH - 6 - mc.font.width(distance), y + 5, DIM);
+		if (showDistance.isEnabled()) {
+			graphics.text(mc.font, distance, x + CARD_WIDTH - 6 - mc.font.width(distance), y + 5, DIM);
+		}
 
 		float ratio = healthValue / Math.max(1.0f, maxHealth);
 		if (ratio < 0.0f) {
@@ -181,6 +189,9 @@ public class TargetHUD extends Module {
 		String health = String.format(Locale.ROOT, "%.1f HP", healthValue);
 		graphics.text(mc.font, health, barX, barY + 8, NAME);
 
+		if (!showArmor.isEnabled()) {
+			return;
+		}
 		int armorX = x + 6;
 		int armorY = y + 36;
 		for (int i = 0; i < ARMOR.length; i++) {

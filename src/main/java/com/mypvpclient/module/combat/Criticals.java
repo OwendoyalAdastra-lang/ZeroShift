@@ -1,6 +1,7 @@
 package com.mypvpclient.module.combat;
 
 import com.mypvpclient.module.Module;
+import com.mypvpclient.setting.NumberSetting;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.LivingEntity;
@@ -13,13 +14,14 @@ import org.lwjgl.glfw.GLFW;
  * start of the tick and drops sprint before the attack key is consumed.
  */
 public class Criticals extends Module {
-	private static final float COOLDOWN_READY = 0.92f;
+	private final NumberSetting cooldown = new NumberSetting("Cooldown", this, 0.92, 0.5, 1.0, 0.01);
 
 	private boolean hooked;
 
 	public Criticals() {
 		super("Criticals", Category.COMBAT, GLFW.GLFW_KEY_Z);
 		setDescription("Triggers a tiny legit hop on attack for critical hits.");
+		addSetting(cooldown);
 	}
 
 	@Override
@@ -46,7 +48,7 @@ public class Criticals extends Module {
 		}
 		// Sprint attacks cannot crit. Clear it before handleKeybinds reads the key.
 		mc.player.setSprinting(false);
-		if (!mc.player.onGround() || mc.player.getAttackStrengthScale(0.5f) < COOLDOWN_READY) {
+		if (!mc.player.onGround() || mc.player.getAttackStrengthScale(0.5f) < (float) cooldown.getValue()) {
 			return;
 		}
 		mc.player.jumpFromGround();

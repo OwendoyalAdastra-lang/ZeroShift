@@ -21,6 +21,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.TridentItem;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 
@@ -230,7 +231,8 @@ public class ProjectileControl extends Module {
 		double reachSqr = RANGE * RANGE;
 		LivingEntity closest = null;
 		double closestDistance = reachSqr;
-		for (Entity entity : mc.level.entitiesForRendering()) {
+		AABB area = player.getBoundingBox().inflate(RANGE);
+		for (Entity entity : mc.level.getEntities(player, area, candidate -> candidate instanceof LivingEntity)) {
 			if (!(entity instanceof LivingEntity living) || living == player || living instanceof ArmorStand) {
 				continue;
 			}

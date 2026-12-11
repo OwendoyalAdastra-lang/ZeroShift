@@ -1,6 +1,7 @@
 package com.mypvpclient.module.utility;
 
 import com.mypvpclient.module.Module;
+import com.mypvpclient.setting.BooleanSetting;
 import com.mypvpclient.util.ClientKeys;
 import com.mypvpclient.util.FriendManager;
 import net.minecraft.client.Minecraft;
@@ -10,11 +11,13 @@ import net.minecraft.world.phys.EntityHitResult;
 import org.lwjgl.glfw.GLFW;
 
 public class MiddleClickFriend extends Module {
+	private final BooleanSetting notify = new BooleanSetting("Notify", this, true);
 	private boolean wasMiddle;
 
 	public MiddleClickFriend() {
 		super("MiddleClickFriend", Category.UTILITY, GLFW.GLFW_KEY_UNKNOWN);
 		setDescription("Middle-click any player to add or remove them as a friend.");
+		addSetting(notify);
 	}
 
 	@Override
@@ -39,7 +42,9 @@ public class MiddleClickFriend extends Module {
 		}
 		String name = target.getName().getString();
 		boolean added = FriendManager.toggleFriend(name);
-		String action = added ? "Added friend: " : "Removed friend: ";
-		mc.player.sendOverlayMessage(Component.literal("[ZeroShift] " + action + name));
+		if (notify.isEnabled()) {
+			String action = added ? "Added friend: " : "Removed friend: ";
+			mc.player.sendOverlayMessage(Component.literal("[ZeroShift] " + action + name));
+		}
 	}
 }

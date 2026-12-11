@@ -2,6 +2,7 @@ package com.mypvpclient.module.movement;
 
 import com.mypvpclient.module.Module;
 import com.mypvpclient.module.ModuleManager;
+import com.mypvpclient.setting.BooleanSetting;
 import com.mypvpclient.util.ClientKeys;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.ChatScreen;
@@ -13,9 +14,14 @@ import net.minecraft.world.entity.player.Input;
 import org.lwjgl.glfw.GLFW;
 
 public class InvMove extends Module {
+	private final BooleanSetting allowJump = new BooleanSetting("Allow Jump", this, true);
+	private final BooleanSetting allowSprint = new BooleanSetting("Allow Sprint", this, true);
+
 	public InvMove() {
 		super("InvMove", Category.MOVEMENT, GLFW.GLFW_KEY_UNKNOWN);
 		setDescription("Lets you walk and jump while inventory or ClickGUI is open.");
+		addSetting(allowJump);
+		addSetting(allowSprint);
 	}
 
 	public static Input override(Input current) {
@@ -32,8 +38,9 @@ public class InvMove extends Module {
 		boolean backward = ClientKeys.isKeyDown(GLFW.GLFW_KEY_S);
 		boolean left = ClientKeys.isKeyDown(GLFW.GLFW_KEY_A);
 		boolean right = ClientKeys.isKeyDown(GLFW.GLFW_KEY_D);
-		boolean jump = ClientKeys.isKeyDown(GLFW.GLFW_KEY_SPACE);
-		return new Input(forward, backward, left, right, jump, current.shift(), current.sprint());
+		boolean jump = module.allowJump.isEnabled() && ClientKeys.isKeyDown(GLFW.GLFW_KEY_SPACE);
+		boolean sprint = module.allowSprint.isEnabled() && current.sprint();
+		return new Input(forward, backward, left, right, jump, current.shift(), sprint);
 	}
 
 	private static boolean isTextScreen(Screen screen) {

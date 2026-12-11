@@ -19,6 +19,7 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 
@@ -132,10 +133,12 @@ public class MaceAura extends Module {
 	}
 
 	private LivingEntity nearest(Minecraft mc, LocalPlayer player) {
-		double reachSqr = range.getValue() * range.getValue();
+		double reach = range.getValue();
+		double reachSqr = reach * reach;
 		LivingEntity best = null;
 		double bestDistance = Double.MAX_VALUE;
-		for (Entity entity : mc.level.entitiesForRendering()) {
+		AABB area = player.getBoundingBox().inflate(reach);
+		for (Entity entity : mc.level.getEntities(player, area, candidate -> candidate instanceof LivingEntity)) {
 			if (!(entity instanceof LivingEntity living) || living == player || living instanceof ArmorStand) {
 				continue;
 			}

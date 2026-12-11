@@ -42,9 +42,14 @@ public class PlayerEntityMixin {
 			return;
 		}
 		Player self = (Player) (Object) this;
+		KeepSprint keepSprint = ModuleManager.getModule(KeepSprint.class);
+		double keep = keepSprint == null ? 1.0 : keepSprint.kept();
+		Vec3 saved = mypvpclient$attackVelocity;
 		Vec3 now = self.getDeltaMovement();
-		self.setDeltaMovement(new Vec3(mypvpclient$attackVelocity.x, now.y, mypvpclient$attackVelocity.z));
-		if (mypvpclient$attackSprinting) {
+		double x = now.x + (saved.x - now.x) * keep;
+		double z = now.z + (saved.z - now.z) * keep;
+		self.setDeltaMovement(new Vec3(x, now.y, z));
+		if (mypvpclient$attackSprinting && (keepSprint == null || keepSprint.restoresSprint())) {
 			self.setSprinting(true);
 		}
 		mypvpclient$attackVelocity = null;
