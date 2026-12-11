@@ -13,7 +13,7 @@ All four editions are free. A module that an edition does not include cannot be 
 | Lite | `./gradlew buildLite` | `build/libs/zeroshift-26.2-lite.jar` | Every Render module, plus AutoSprint, Zoom, Fullbright, Panic, and StaffDetector. FreeLook is reserved by name and is not a module yet. |
 | PvP | `./gradlew buildPvp` | `build/libs/zeroshift-26.2-pvp.jar` | Every module except the Blatant category. |
 | Full | `./gradlew build` or `./gradlew buildFull` | `build/libs/mypvpclient-1.0.0.jar` from `build`, and `build/libs/zeroshift-26.2-full.jar` from `buildFull` | Every module. |
-| Donut | `./gradlew buildDonut` | `build/libs/zeroshift-26.2-donut.jar` | Render modules only. AutoBaseFinder starts on. It chats and draws signs, storage clusters, and dropped items in chunks that are already loaded, then walks toward a safe one. It digs dirt, stone, and deepslate at normal tool speed, one block at a time, and stops about 8 blocks short. It does not break traps, chests, signs, or the base. |
+| Donut | `./gradlew buildDonut` | `build/libs/zeroshift-26.2-donut.jar` | Render modules only. AutoBaseFinder starts on. It chats and draws signs, storage clusters, and dropped items in chunks that are already loaded, then walks toward a safe one. It digs dirt, stone, and deepslate at normal tool speed, one block at a time, and walks up to the find. It does not break traps, chests, signs, or the base. |
 
 Run one edition task at a time. They share a single remapped jar, so `buildLite` and `buildPvp` in one command would stamp the same edition into both copies.
 

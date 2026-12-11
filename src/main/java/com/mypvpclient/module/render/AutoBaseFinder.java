@@ -77,7 +77,7 @@ public class AutoBaseFinder extends Module {
 	private static final int ITEM_COLOR = 0xFFFF6B3D;
 	private static final int TRAP_COLOR = 0xFFFF4455;
 	private static final float LINE_WIDTH = 2.0f;
-	private static final double STAND_OFF = 8.0;
+	private static final double STAND_OFF = 2.0;
 	private static final Set<String> GROUND = Set.of(
 			"dirt", "coarse_dirt", "rooted_dirt", "dirt_path", "farmland", "grass_block", "podzol", "mycelium",
 			"mud", "packed_mud", "clay", "gravel", "sand", "red_sand", "sandstone", "red_sandstone",
@@ -117,7 +117,7 @@ public class AutoBaseFinder extends Module {
 
 	public AutoBaseFinder() {
 		super("AutoBaseFinder", Category.RENDER, GLFW.GLFW_KEY_UNKNOWN, ClientEdition.active() == ClientEdition.DONUT);
-		setDescription("Marks signs, storage, and drops, then walks over. It digs dirt, stone, and deepslate, and leaves traps and bases alone.");
+		setDescription("Marks signs, storage, and drops, then walks up to them. It digs dirt, stone, and deepslate, and does not break the base or traps.");
 		instance = this;
 	}
 
