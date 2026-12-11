@@ -2,6 +2,7 @@ package com.mypvpclient.module.render;
 
 import com.mypvpclient.config.ClientEdition;
 import com.mypvpclient.module.Module;
+import com.mypvpclient.util.ArmSwing;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -22,6 +23,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Input;
@@ -59,7 +61,7 @@ import org.lwjgl.glfw.GLFW;
 
 /**
  * Reads chunks the client already has. Walking uses ordinary keys and stops short.
- * It never breaks a block, opens a container, or steps into a trap.
+ * Digging uses the normal break timer on dirt, stone, and deepslate only.
  */
 public class AutoBaseFinder extends Module {
 	private static final int SCAN_INTERVAL = 20;
@@ -77,6 +79,11 @@ public class AutoBaseFinder extends Module {
 	private static final int TRAP_COLOR = 0xFFFF4455;
 	private static final float LINE_WIDTH = 2.0f;
 	private static final double STAND_OFF = 8.0;
+	private static final Set<String> GROUND = Set.of(
+			"dirt", "coarse_dirt", "rooted_dirt", "dirt_path", "farmland", "grass_block", "podzol", "mycelium",
+			"mud", "packed_mud", "clay", "gravel", "sand", "red_sand", "sandstone", "red_sandstone",
+			"stone", "deepslate", "tuff", "andesite", "diorite", "granite", "calcite", "dripstone_block",
+			"moss_block", "snow_block");
 	private static final Set<String> MOB_DROPS = Set.of(
 			"rotten_flesh", "bone", "arrow", "string", "spider_eye", "gunpowder", "gold_nugget",
 			"leather", "feather", "chicken", "beef", "porkchop", "mutton", "cod", "salmon",
@@ -106,10 +113,12 @@ public class AutoBaseFinder extends Module {
 	private boolean holdRight;
 	private boolean holdJump;
 	private boolean holdSprint;
+	private BlockPos miningPos;
+	private int minePause;
 
 	public AutoBaseFinder() {
 		super("AutoBaseFinder", Category.RENDER, GLFW.GLFW_KEY_UNKNOWN, ClientEdition.active() == ClientEdition.DONUT);
-		setDescription("Marks signs, storage, and drops, then walks toward a safe one. It never mines, and it stays off Donut traps.");
+		setDescription("Marks signs, storage, and drops, then walks over. It digs dirt, stone, and deepslate, and leaves traps and bases alone.");
 		instance = this;
 	}
 
@@ -151,6 +160,7 @@ public class AutoBaseFinder extends Module {
 	public void onDisable() {
 		visible = List.of();
 		clearHold();
+		stopMine(Minecraft.getInstance());
 	}
 
 	@Override
@@ -502,16 +512,63 @@ public class AutoBaseFinder extends Module {
 	private void updateWalk(Minecraft mc) {
 		boolean trying = holdForward;
 		clearHold();
-		if (!isEnabled() || mc.player == null || mc.level == null || mc.gui.screen() != null) {
+		if (!isEnabled() || mc.player == null || mc.level == null || mc.gameMode == null || mc.gui.screen() != null) {
+			stopMine(mc);
 			return;
 		}
-		if (mc.options.keyUp.isDown() || mc.options.keyDown.isDown() || mc.options.keyLeft.isDown() || mc.options.keyRight.isDown()) {
+		if (mc.options.keyUp.isDown() || mc.options.keyDown.isDown() || mc.options.keyLeft.isDown() || mc.options.keyRight.isDown()
+				|| mc.options.keyAttack.isDown()) {
+			miningPos = null;
 			return;
 		}
 		Vec3 aim = pickApproach(mc);
 		if (aim == null) {
 			stuckTicks = 0;
+			stopMine(mc);
 			return;
+		}
+		BlockPos way = blockInWay(mc, aim);
+		if (way != null) {
+			BlockState state = mc.level.getBlockState(way);
+			if (canDig(mc, way, state)) {
+				stuckTicks = 0;
+				holdForward = false;
+				holdSprint = false;
+				easeLook(mc, Vec3.atCenterOf(way));
+				if (!facing(mc, way)) {
+					return;
+				}
+				if (minePause > 0) {
+					minePause--;
+					return;
+				}
+				if (miningPos != null && !miningPos.equals(way)) {
+					stopMine(mc);
+				}
+				miningPos = way;
+				mc.gameMode.continueDestroyBlock(way, faceTowardPlayer(mc, way));
+				if ((ticks & 3) == 0) {
+					ArmSwing.swing(mc.player, InteractionHand.MAIN_HAND);
+				}
+				if (mc.level.getBlockState(way).isAir()) {
+					stopMine(mc);
+					minePause = 3 + rng.nextInt(5);
+				}
+				return;
+			}
+			stopMine(mc);
+			if (strafeSign == 0) {
+				strafeSign = rng.nextBoolean() ? -1 : 1;
+			}
+			holdLeft = strafeSign < 0;
+			holdRight = strafeSign > 0;
+			String note = isTrap(state) || mc.level.getBlockEntity(way) != null || touchesFind(way)
+					? "[ZeroShift] Leaving that block. Not digging a trap or a base."
+					: "[ZeroShift] Leaving that block. Only digging dirt, stone, and deepslate.";
+			sayOnce(mc, way.asLong() ^ 0x5A17_0000_0000_0000L, note);
+			return;
+		} else {
+			stopMine(mc);
 		}
 		easeLook(mc, aim);
 		if (jumpCooldown > 0) {
@@ -532,7 +589,7 @@ public class AutoBaseFinder extends Module {
 			holdLeft = strafeSign < 0;
 			holdRight = strafeSign > 0;
 			if (stuckTicks == 20) {
-				sayOnce(mc, mc.player.blockPosition().asLong() ^ 0x5A17_0000_0000_0000L, "[ZeroShift] Trap in the way. Not mining.");
+				sayOnce(mc, mc.player.blockPosition().asLong() ^ 0x5A17_0000_0000_0000L, "[ZeroShift] Trap in the way. Going around it.");
 			}
 			return;
 		}
@@ -540,7 +597,7 @@ public class AutoBaseFinder extends Module {
 			stuckTicks = 0;
 			pauseLeft = 18 + rng.nextInt(20);
 			strafeSign = -strafeSign;
-			sayOnce(mc, mc.player.blockPosition().asLong() ^ 0x11AA_0000_0000_0000L, "[ZeroShift] Path is blocked. Not mining.");
+			sayOnce(mc, mc.player.blockPosition().asLong() ^ 0x11AA_0000_0000_0000L, "[ZeroShift] Path is blocked. Not digging that block.");
 		}
 		if (pauseLeft > 0) {
 			pauseLeft--;
@@ -597,7 +654,7 @@ public class AutoBaseFinder extends Module {
 			}
 			bestDist = dist;
 			double scale = (dist - STAND_OFF) / dist;
-			best = new Vec3(player.x + dx * scale, player.y, player.z + dz * scale);
+			best = new Vec3(player.x + dx * scale, center.y + 0.5, player.z + dz * scale);
 		}
 		return best;
 	}
@@ -614,9 +671,110 @@ public class AutoBaseFinder extends Module {
 		if ((ticks & 7) == 0) {
 			lookWander = Mth.clamp(lookWander + (rng.nextFloat() - 0.5f) * 0.9f, -5.0f, 7.0f);
 		}
-		float desiredPitch = 7.0f + lookWander;
+		double dy = aim.y - mc.player.getEyeY();
+		double horiz = Math.max(0.25, Math.sqrt(dx * dx + dz * dz));
+		float desiredPitch = (float) Math.toDegrees(-Mth.atan2(dy, horiz));
+		desiredPitch = Mth.clamp(desiredPitch + lookWander * 0.25f, -70.0f, 40.0f);
 		float pitchDiff = desiredPitch - mc.player.getXRot();
-		mc.player.setXRot(mc.player.getXRot() + Mth.clamp(pitchDiff, -0.7f, 0.7f));
+		float pitchLimit = Math.abs(pitchDiff) > 18.0f ? 1.8f : 0.7f;
+		mc.player.setXRot(mc.player.getXRot() + Mth.clamp(pitchDiff, -pitchLimit, pitchLimit));
+	}
+
+	private BlockPos blockInWay(Minecraft mc, Vec3 aim) {
+		if (miningPos != null && !mc.level.getBlockState(miningPos).isAir()) {
+			return miningPos;
+		}
+		BlockPos forward = ahead(mc, 0.8);
+		boolean feetBlocked = solidBlock(mc, forward);
+		boolean headBlocked = solidBlock(mc, forward.above());
+		BlockPos feet = mc.player.blockPosition();
+		double dy = aim.y - mc.player.getY();
+		if (dy < -1.5 && !feetBlocked && solidBlock(mc, forward.below())) {
+			return forward.below();
+		}
+		if (feetBlocked && headBlocked) {
+			return forward;
+		}
+		if (headBlocked && !feetBlocked) {
+			return forward.above();
+		}
+		if (dy > 2.0 && solidBlock(mc, feet.above(2))) {
+			return feet.above(2);
+		}
+		return null;
+	}
+
+	private static boolean solidBlock(Minecraft mc, BlockPos pos) {
+		BlockState state = mc.level.getBlockState(pos);
+		return !state.isAir() && state.isSolid();
+	}
+
+	private boolean canDig(Minecraft mc, BlockPos pos, BlockState state) {
+		if (state.isAir() || !state.isSolid() || isTrap(state)) {
+			return false;
+		}
+		if (mc.level.getBlockEntity(pos) != null || touchesFind(pos)) {
+			return false;
+		}
+		if (state.getDestroyProgress(mc.player, mc.level, pos) <= 0.0f) {
+			return false;
+		}
+		if (mc.player.distanceToSqr(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5) > 4.5 * 4.5) {
+			return false;
+		}
+		if (pos.getY() <= mc.player.getBlockY()) {
+			BlockState under = mc.level.getBlockState(pos.below());
+			if (isTrap(under) || under.getFluidState().is(FluidTags.LAVA) || pit(mc, pos)) {
+				return false;
+			}
+		}
+		Identifier id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
+		if (id == null || !id.getNamespace().equals("minecraft")) {
+			return false;
+		}
+		String path = id.getPath();
+		return GROUND.contains(path) || path.endsWith("_ore") || path.endsWith("_leaves");
+	}
+
+	private boolean touchesFind(BlockPos pos) {
+		Vec3 center = Vec3.atCenterOf(pos);
+		List<Mark> marks = visible;
+		for (int i = 0; i < marks.size(); i++) {
+			if (marks.get(i).box.inflate(1.0).contains(center)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static boolean facing(Minecraft mc, BlockPos pos) {
+		Vec3 eye = mc.player.getEyePosition();
+		Vec3 toward = Vec3.atCenterOf(pos).subtract(eye);
+		float desiredYaw = (float) Math.toDegrees(Mth.atan2(-toward.x, toward.z));
+		return Math.abs(Mth.wrapDegrees(desiredYaw - mc.player.getYRot())) < 28.0f;
+	}
+
+	private static Direction faceTowardPlayer(Minecraft mc, BlockPos pos) {
+		double dx = mc.player.getX() - (pos.getX() + 0.5);
+		double dy = mc.player.getEyeY() - (pos.getY() + 0.5);
+		double dz = mc.player.getZ() - (pos.getZ() + 0.5);
+		double ax = Math.abs(dx);
+		double ay = Math.abs(dy);
+		double az = Math.abs(dz);
+		if (ay >= ax && ay >= az) {
+			return dy > 0.0 ? Direction.UP : Direction.DOWN;
+		}
+		if (ax >= az) {
+			return dx > 0.0 ? Direction.EAST : Direction.WEST;
+		}
+		return dz > 0.0 ? Direction.SOUTH : Direction.NORTH;
+	}
+
+	private void stopMine(Minecraft mc) {
+		if (miningPos != null && mc.gameMode != null) {
+			mc.gameMode.stopDestroyBlock();
+		}
+		miningPos = null;
 	}
 
 	private boolean hazardAhead(Minecraft mc) {
