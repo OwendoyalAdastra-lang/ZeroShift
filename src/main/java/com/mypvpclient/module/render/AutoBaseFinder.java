@@ -2,6 +2,7 @@ package com.mypvpclient.module.render;
 
 import com.mypvpclient.config.ClientEdition;
 import com.mypvpclient.module.Module;
+import com.mypvpclient.setting.BooleanSetting;
 import com.mypvpclient.util.ArmSwing;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -12,6 +13,7 @@ import java.util.Random;
 import java.util.Set;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.inventory.ContainerScreen;
 import net.minecraft.client.multiplayer.ClientChunkCache;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
@@ -25,9 +27,15 @@ import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.ChestMenu;
+import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.BasePressurePlateBlock;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CactusBlock;
@@ -55,6 +63,7 @@ import net.minecraft.world.level.block.entity.SignText;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 
@@ -114,10 +123,41 @@ public class AutoBaseFinder extends Module {
 	private boolean holdSprint;
 	private BlockPos miningPos;
 	private int minePause;
+	private final List<BlockPos> containers = new ArrayList<>();
+	private final Set<Long> searched = new HashSet<>();
+	private final BooleanSetting diamonds = new BooleanSetting("Diamonds", this, true);
+	private final BooleanSetting netherite = new BooleanSetting("Netherite", this, true);
+	private final BooleanSetting emeralds = new BooleanSetting("Emeralds", this, false);
+	private final BooleanSetting gold = new BooleanSetting("Gold", this, false);
+	private final BooleanSetting iron = new BooleanSetting("Iron", this, false);
+	private final BooleanSetting elytra = new BooleanSetting("Elytra", this, true);
+	private final BooleanSetting totems = new BooleanSetting("Totems", this, true);
+	private final BooleanSetting gapples = new BooleanSetting("Golden Apples", this, true);
+	private final BooleanSetting pearls = new BooleanSetting("Pearls", this, true);
+	private final BooleanSetting shulkers = new BooleanSetting("Shulkers", this, true);
+	private final BooleanSetting spawners = new BooleanSetting("Spawners", this, true);
+	private final BooleanSetting books = new BooleanSetting("Enchanted Books", this, true);
+	private BlockPos opening;
+	private int openWait;
+	private int openTries;
+	private int lootWait;
+	private boolean wantLoot;
 
 	public AutoBaseFinder() {
 		super("AutoBaseFinder", Category.RENDER, GLFW.GLFW_KEY_UNKNOWN, ClientEdition.active() == ClientEdition.DONUT);
-		setDescription("Marks signs, storage, and drops, then walks up to them. It digs dirt, stone, and deepslate, and does not break the base or traps.");
+		setDescription("Walks to chests, barrels, and shulkers, then takes only the toggled items. It does not break the container or dig traps.");
+		addSetting(diamonds);
+		addSetting(netherite);
+		addSetting(emeralds);
+		addSetting(gold);
+		addSetting(iron);
+		addSetting(elytra);
+		addSetting(totems);
+		addSetting(gapples);
+		addSetting(pearls);
+		addSetting(shulkers);
+		addSetting(spawners);
+		addSetting(books);
 		instance = this;
 	}
 
@@ -159,12 +199,19 @@ public class AutoBaseFinder extends Module {
 	public void onDisable() {
 		visible = List.of();
 		clearHold();
-		stopMine(Minecraft.getInstance());
+		Minecraft mc = Minecraft.getInstance();
+		stopMine(mc);
+		finishSearch(mc, false);
 	}
 
 	@Override
 	public void onPreTick() {
-		updateWalk(Minecraft.getInstance());
+		Minecraft mc = Minecraft.getInstance();
+		if (lootTick(mc)) {
+			clearHold();
+			return;
+		}
+		updateWalk(mc);
 	}
 
 	@Override
@@ -183,22 +230,27 @@ public class AutoBaseFinder extends Module {
 			announcedBlocks.clear();
 			announcedItems.clear();
 			previousItems.clear();
+			containers.clear();
+			searched.clear();
 			visible = List.of();
 			clearHold();
+			finishSearch(mc, false);
 		}
 		messagesThisScan = 0;
 		List<Mark> marks = new ArrayList<>();
 		List<BlockPos> storage = new ArrayList<>();
-		Set<Long> realStorage = new HashSet<>();
+		List<BlockPos> foundContainers = new ArrayList<>();
 		List<SignBlockEntity> signs = new ArrayList<>();
-		collectBlocks(mc, storage, realStorage, signs);
-		markStorage(mc, storage, realStorage, marks);
+		collectBlocks(mc, storage, foundContainers, signs);
+		containers.clear();
+		containers.addAll(foundContainers);
+		markStorage(mc, storage, marks);
 		markSigns(mc, signs, marks);
 		markItems(mc, marks);
 		visible = List.copyOf(marks);
 	}
 
-	private void collectBlocks(Minecraft mc, List<BlockPos> storage, Set<Long> realStorage, List<SignBlockEntity> signs) {
+	private void collectBlocks(Minecraft mc, List<BlockPos> storage, List<BlockPos> foundContainers, List<SignBlockEntity> signs) {
 		BlockPos origin = mc.player.blockPosition();
 		int centerX = origin.getX() >> 4;
 		int centerZ = origin.getZ() >> 4;
@@ -216,14 +268,21 @@ public class AutoBaseFinder extends Module {
 					if (blockEntity instanceof SignBlockEntity sign) {
 						signs.add(sign);
 					} else if (isStorage(blockEntity)) {
-						storage.add(blockEntity.getBlockPos());
-						if (!(blockEntity instanceof ChestBlockEntity)) {
-							realStorage.add(blockEntity.getBlockPos().asLong());
+						BlockPos pos = blockEntity.getBlockPos().immutable();
+						storage.add(pos);
+						if (isSearchable(blockEntity) && !mc.level.getBlockState(pos).is(Blocks.TRAPPED_CHEST) && !trapVolume(mc, pos)) {
+							foundContainers.add(pos);
 						}
 					}
 				}
 			}
 		}
+	}
+
+	private static boolean isSearchable(BlockEntity blockEntity) {
+		return blockEntity instanceof ChestBlockEntity
+				|| blockEntity instanceof BarrelBlockEntity
+				|| blockEntity instanceof ShulkerBoxBlockEntity;
 	}
 
 	private static boolean isStorage(BlockEntity blockEntity) {
@@ -235,7 +294,7 @@ public class AutoBaseFinder extends Module {
 				|| blockEntity instanceof CrafterBlockEntity;
 	}
 
-	private void markStorage(Minecraft mc, List<BlockPos> storage, Set<Long> realStorage, List<Mark> marks) {
+	private void markStorage(Minecraft mc, List<BlockPos> storage, List<Mark> marks) {
 		for (List<BlockPos> cluster : clusters(storage)) {
 			if (cluster.size() < MIN_STORAGE) {
 				continue;
@@ -264,15 +323,8 @@ public class AutoBaseFinder extends Module {
 			int cx = (int) (sumX / cluster.size());
 			int cy = (int) (sumY / cluster.size());
 			int cz = (int) (sumZ / cluster.size());
-			boolean real = false;
-			for (int i = 0; i < cluster.size(); i++) {
-				if (realStorage.contains(cluster.get(i).asLong())) {
-					real = true;
-					break;
-				}
-			}
 			BlockPos center = new BlockPos(cx, cy, cz);
-			boolean trap = !real || trapVolume(mc, center);
+			boolean trap = trapVolume(mc, center);
 			String message = trap
 					? "[ZeroShift] Trap at " + cx + " " + cy + " " + cz + ". Staying clear, not mining."
 					: "[ZeroShift] Storage at " + cx + " " + cy + " " + cz + " (" + cluster.size() + " blocks)";
@@ -636,6 +688,10 @@ public class AutoBaseFinder extends Module {
 
 	private Vec3 pickApproach(Minecraft mc) {
 		Vec3 player = mc.player.position();
+		Vec3 containerAim = aimAtContainer(player);
+		if (containerAim != null) {
+			return containerAim;
+		}
 		Vec3 best = null;
 		double bestDist = Double.MAX_VALUE;
 		List<Mark> marks = visible;
@@ -656,6 +712,213 @@ public class AutoBaseFinder extends Module {
 			best = new Vec3(player.x + dx * scale, center.y + 0.5, player.z + dz * scale);
 		}
 		return best;
+	}
+
+	private Vec3 aimAtContainer(Vec3 player) {
+		BlockPos best = null;
+		double bestDist = Double.MAX_VALUE;
+		for (int i = 0; i < containers.size(); i++) {
+			BlockPos pos = containers.get(i);
+			if (searched.contains(pos.asLong())) {
+				continue;
+			}
+			double dx = pos.getX() + 0.5 - player.x;
+			double dz = pos.getZ() + 0.5 - player.z;
+			double dist = Math.sqrt(dx * dx + dz * dz);
+			if (dist < STAND_OFF + 0.4 || dist > 96.0 || dist >= bestDist) {
+				continue;
+			}
+			bestDist = dist;
+			best = pos;
+		}
+		if (best == null) {
+			return null;
+		}
+		double dx = best.getX() + 0.5 - player.x;
+		double dz = best.getZ() + 0.5 - player.z;
+		double dist = Math.sqrt(dx * dx + dz * dz);
+		double scale = (dist - STAND_OFF) / dist;
+		return new Vec3(player.x + dx * scale, best.getY() + 0.5, player.z + dz * scale);
+	}
+
+	private boolean lootTick(Minecraft mc) {
+		if (!isEnabled() || mc.player == null || mc.level == null || mc.gameMode == null) {
+			return false;
+		}
+		if (wantLoot && mc.gui.screen() != null && !(mc.gui.screen() instanceof ContainerScreen)) {
+			finishSearch(mc, true);
+			return true;
+		}
+		if (mc.gui.screen() instanceof ContainerScreen screen && wantLoot) {
+			lootScreen(mc, screen);
+			return true;
+		}
+		if (mc.gui.screen() != null || mc.options.keyUse.isDown()) {
+			return false;
+		}
+		if (opening != null) {
+			if (--openWait <= 0) {
+				openTries++;
+				BlockPos failed = opening;
+				opening = null;
+				wantLoot = false;
+				if (openTries >= 2) {
+					searched.add(failed.asLong());
+					openTries = 0;
+				}
+			}
+			return true;
+		}
+		if (miningPos != null) {
+			return false;
+		}
+		BlockPos chest = nearestContainer(mc);
+		if (chest == null) {
+			return false;
+		}
+		easeLook(mc, Vec3.atCenterOf(chest));
+		if (!facing(mc, chest)) {
+			return true;
+		}
+		BlockHitResult hit = new BlockHitResult(Vec3.atCenterOf(chest), faceTowardPlayer(mc, chest), chest, false);
+		mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, hit);
+		ArmSwing.swing(mc.player, InteractionHand.MAIN_HAND);
+		opening = chest;
+		wantLoot = true;
+		openWait = 16;
+		lootWait = 8;
+		return true;
+	}
+
+	private void lootScreen(Minecraft mc, ContainerScreen screen) {
+		openTries = 0;
+		ChestMenu menu = screen.getMenu();
+		if (lootWait > 0) {
+			lootWait--;
+			return;
+		}
+		if (!mc.player.containerMenu.getCarried().isEmpty()) {
+			return;
+		}
+		int chestSlots = menu.getRowCount() * 9;
+		for (int index = 0; index < chestSlots && index < menu.slots.size(); index++) {
+			Slot slot = menu.getSlot(index);
+			if (!slot.hasItem() || !wanted(slot.getItem())) {
+				continue;
+			}
+			if (!canHold(mc, slot.getItem())) {
+				sayOnce(mc, 0x1CE_0000_0000_0000L, "[ZeroShift] Inventory full. Left the rest in the chest.");
+				finishSearch(mc, true);
+				return;
+			}
+			mc.gameMode.handleContainerInput(menu.containerId, index, 0, ContainerInput.QUICK_MOVE, mc.player);
+			lootWait = 4 + rng.nextInt(4);
+			return;
+		}
+		finishSearch(mc, true);
+	}
+
+	private BlockPos nearestContainer(Minecraft mc) {
+		Vec3 player = mc.player.position();
+		BlockPos best = null;
+		double bestDist = 4.2 * 4.2;
+		for (int i = 0; i < containers.size(); i++) {
+			BlockPos pos = containers.get(i);
+			if (searched.contains(pos.asLong())) {
+				continue;
+			}
+			double dist = player.distanceToSqr(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5);
+			if (dist < bestDist) {
+				bestDist = dist;
+				best = pos;
+			}
+		}
+		return best;
+	}
+
+	private boolean wanted(ItemStack stack) {
+		if (stack.isEmpty()) {
+			return false;
+		}
+		Identifier id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+		if (id == null) {
+			return false;
+		}
+		String path = id.getPath();
+		if (gapples.isEnabled() && (stack.is(Items.GOLDEN_APPLE) || stack.is(Items.ENCHANTED_GOLDEN_APPLE))) {
+			return true;
+		}
+		if (diamonds.isEnabled() && path.contains("diamond")) {
+			return true;
+		}
+		if (netherite.isEnabled() && (path.contains("netherite") || path.equals("ancient_debris"))) {
+			return true;
+		}
+		if (emeralds.isEnabled() && (path.equals("emerald") || path.equals("emerald_block"))) {
+			return true;
+		}
+		if (gold.isEnabled() && (path.equals("gold_ingot") || path.equals("gold_block") || path.equals("gold_nugget") || path.equals("raw_gold"))) {
+			return true;
+		}
+		if (iron.isEnabled() && (path.equals("iron_ingot") || path.equals("iron_block") || path.equals("iron_nugget") || path.equals("raw_iron"))) {
+			return true;
+		}
+		if (elytra.isEnabled() && stack.is(Items.ELYTRA)) {
+			return true;
+		}
+		if (totems.isEnabled() && stack.is(Items.TOTEM_OF_UNDYING)) {
+			return true;
+		}
+		if (pearls.isEnabled() && stack.is(Items.ENDER_PEARL)) {
+			return true;
+		}
+		if (shulkers.isEnabled() && path.endsWith("shulker_box")) {
+			return true;
+		}
+		if (spawners.isEnabled() && path.contains("spawner")) {
+			return true;
+		}
+		return books.isEnabled() && stack.is(Items.ENCHANTED_BOOK);
+	}
+
+	private static boolean canHold(Minecraft mc, ItemStack stack) {
+		Inventory inventory = mc.player.getInventory();
+		for (int slot = 0; slot < 36; slot++) {
+			ItemStack held = inventory.getItem(slot);
+			if (held.isEmpty()) {
+				return true;
+			}
+			if (held.getItem() == stack.getItem() && held.getCount() < held.getMaxStackSize()) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private void finishSearch(Minecraft mc, boolean remember) {
+		if (remember && mc.level != null) {
+			BlockPos pos = opening;
+			if (pos == null && mc.gui.screen() instanceof ContainerScreen) {
+				pos = mc.player == null ? null : nearestContainer(mc);
+			}
+			if (pos != null) {
+				searched.add(pos.asLong());
+				for (Direction direction : Direction.Plane.HORIZONTAL) {
+					BlockPos side = pos.relative(direction);
+					BlockEntity neighbor = mc.level.getBlockEntity(side);
+					if (neighbor instanceof ChestBlockEntity) {
+						searched.add(side.asLong());
+					}
+				}
+			}
+		}
+		if (wantLoot && mc.player != null && mc.gui.screen() != null) {
+			mc.player.closeContainer();
+		}
+		opening = null;
+		wantLoot = false;
+		openWait = 0;
+		lootWait = 0;
 	}
 
 	private void easeLook(Minecraft mc, Vec3 aim) {
