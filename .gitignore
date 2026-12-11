@@ -29,5 +29,7 @@ __pycache__/
 
 # Local Microsoft session and saved alts. Never publish.
 launcher/launcher_config.json
+# Edition jars downloaded by the launcher. Launch copies one into the mods folder.
+launcher/editions/
 **/zeroshift_alts.json
 MyPvPClient.app/

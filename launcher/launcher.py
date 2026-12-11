@@ -94,6 +94,14 @@ GITHUB_HEADERS = {
     "User-Agent": "mypvpclient-launcher",
 }
 DEFAULT_ACCOUNT_NAME = "AdAstra2030"
+EDITIONS = ("Lite", "PvP", "Full", "Donut")
+EDITION_JARS = {
+    "Lite": "zeroshift-26.2-lite.jar",
+    "PvP": "zeroshift-26.2-pvp.jar",
+    "Full": "zeroshift-26.2-full.jar",
+    "Donut": "zeroshift-26.2-donut.jar",
+}
+EDITION_CACHE = Path(__file__).resolve().parent / "editions"
 
 
 class LaunchIdentity(NamedTuple):
@@ -392,9 +400,68 @@ def is_mod_jar(path: Path) -> bool:
     return path.suffix.lower() == ".jar" and "sources" not in name and "javadoc" not in name
 
 
+def edition_of_jar(name: str) -> str | None:
+    """Lite, PvP, Full, or Donut when this file is a ZeroShift client jar."""
+    lower = name.lower()
+    if not lower.endswith(".jar") or "sources" in lower or "javadoc" in lower:
+        return None
+    for edition, filename in EDITION_JARS.items():
+        if lower == filename:
+            return edition
+    if lower.startswith("mypvpclient"):
+        return "Full"
+    return None
+
+
+def is_client_jar(name: str) -> bool:
+    return edition_of_jar(name) is not None
+
+
 def is_builtin_mod(name: str) -> bool:
     lower = name.lower()
-    return "fabric-api" in lower or lower.startswith("mypvpclient")
+    return "fabric-api" in lower or is_client_jar(name)
+
+
+def select_edition_assets(assets, cached_names: set[str], remote_version: str, local_version: str) -> list[dict]:
+    """Client jars to put in the edition cache.
+
+    A newer release replaces cached jars. The same or an older release only fills files that are missing.
+    When the release has zeroshift-26.2-full.jar, the plain mypvpclient jar is the same Full build and is skipped.
+    """
+    remote_newer = version_key(remote_version) > version_key(local_version)
+    clients = []
+    for asset in assets or []:
+        if not isinstance(asset, dict):
+            continue
+        if edition_of_jar(str(asset.get("name") or "")) is None:
+            continue
+        clients.append(asset)
+    has_dedicated_full = any(
+        edition_of_jar(str(asset.get("name") or "")) == "Full"
+        and not str(asset.get("name") or "").lower().startswith("mypvpclient")
+        for asset in clients
+    )
+    selected = []
+    for asset in clients:
+        name = str(asset.get("name") or "")
+        if has_dedicated_full and name.lower().startswith("mypvpclient"):
+            continue
+        if remote_newer or name not in cached_names:
+            selected.append(asset)
+    return selected
+
+
+def missing_editions(names: set[str]) -> list[str]:
+    lowered = {name.lower() for name in names}
+    has_full_fallback = any(name.startswith("mypvpclient") and name.endswith(".jar") for name in lowered)
+    missing = []
+    for edition, filename in EDITION_JARS.items():
+        if filename in lowered:
+            continue
+        if edition == "Full" and has_full_fallback:
+            continue
+        missing.append(edition)
+    return missing
 
 
 def hex_rgb(value: str) -> tuple[int, int, int]:
@@ -419,28 +486,36 @@ def ease_out_cubic(t: float) -> float:
     return 1 - (1 - clamped) ** 3
 
 
-def paint_glow(canvas: tk.Canvas, width: int, height: int, accent: str, phase: float, background: str) -> None:
-    """Soft drifting lights. Drawn as nested ovals because Tk has no per-pixel alpha."""
-    canvas.delete("glow")
+def paint_glow(canvas: tk.Canvas, width: int, height: int, accent: str, phase: float, background: str, state: dict) -> None:
+    """Drift two soft lights. Ovals are created once, then only moved, so clicks stay responsive."""
     if width < 8 or height < 8:
         return
+    rings = 4
     spots = (
-        (0.18 + 0.10 * math.sin(phase * 0.31), 0.35, max(width, height) * 0.42),
-        (0.78 + 0.08 * math.cos(phase * 0.23), 0.15, max(width, height) * 0.28),
-        (0.52 + 0.12 * math.sin(phase * 0.19 + 1.4), 0.85, max(width, height) * 0.36),
+        (0.24 + 0.05 * math.sin(phase * 0.35), 0.46, max(width, height) * 0.62),
+        (0.72 + 0.04 * math.cos(phase * 0.28), 0.30, max(width, height) * 0.46),
     )
+    key = (width, height, accent, background)
+    ids = state.get("ids")
+    if state.get("key") != key or not ids or len(ids) != len(spots) * rings:
+        canvas.delete("glow")
+        ids = []
+        for _cx, _cy, _radius in spots:
+            for ring in range(rings, 0, -1):
+                scale = ring / rings
+                amount = 0.045 + 0.14 * (1 - scale) ** 2
+                ids.append(canvas.create_oval(0, 0, 0, 0, fill=mix(background, accent, amount), outline="", tags="glow"))
+        state["key"] = key
+        state["ids"] = ids
+    index = 0
     for cx, cy, radius in spots:
         x = cx * width
         y = cy * height
-        for ring in range(6, 0, -1):
-            scale = ring / 6
-            amount = 0.03 + 0.20 * (1 - scale) ** 2
-            color = mix(background, accent, amount)
-            reach = radius * (0.35 + scale)
-            canvas.create_oval(x - reach, y - reach, x + reach, y + reach, fill=color, outline="", tags="glow")
-    line = (phase * 36) % (width + 90) - 45
-    canvas.create_rectangle(0, height - 2, width, height, fill=mix(background, accent, 0.28), outline="", tags="glow")
-    canvas.create_rectangle(line, height - 2, line + 64, height, fill=accent, outline="", tags="glow")
+        for ring in range(rings, 0, -1):
+            scale = ring / rings
+            reach = radius * (0.42 + 0.58 * scale)
+            canvas.coords(ids[index], x - reach, y - reach, x + reach, y + reach)
+            index += 1
 
 
 def contrast_text(value: str) -> str:
@@ -507,9 +582,12 @@ class LauncherApp(ctk.CTk):
         self._pill_started = time.perf_counter()
         self._progress_shown = 0.0
         self._progress_target = 0.0
-        self._log_h = 0.0
-        self._log_target_h = 0.0
-        self._glow = ""
+        self._pill_target = 0.0
+        self._pill_anim = False
+        self._motion_job = None
+        self._hero_w = 0
+        self._hero_h = 0
+        self._glow_state = {}
         self._rail_h = 22
         self._motion_alive = True
         self._wrap = 0
@@ -524,6 +602,8 @@ class LauncherApp(ctk.CTk):
         self.config = self.load_config()
         stored_game = str(self.config.get("mc_version") or DEFAULT_MC_VERSION)
         self.game_version = stored_game if stored_game in GAME_VERSIONS else DEFAULT_MC_VERSION
+        stored_edition = str(self.config.get("edition") or "Full")
+        self.edition = stored_edition if stored_edition in EDITIONS else "Full"
         self.accent = valid_hex(str(self.config.get("accent") or "")) or DEFAULT_ACCENT
         self.servers = self.stored_servers()
         stored_server = str(self.config.get("selected_server") or "")
@@ -568,7 +648,7 @@ class LauncherApp(ctk.CTk):
         self.show_page("play")
         self.after(120, self.render_servers)
         self.after(100, self.poll_events)
-        self.after(16, self._motion_tick)
+        self.after(200, self._ambient_tick)
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self.save_config()
         threading.Thread(target=self.install_builtin_fabric, daemon=True).start()
@@ -610,6 +690,7 @@ class LauncherApp(ctk.CTk):
             "quick_servers": self.servers,
             "selected_server": self.selected_server,
             "mc_version": self.game_version,
+            "edition": self.edition,
             "account_name": self.account_name_value,
             "account_uuid": self.account_uuid_value,
             "client_id": self.client_id_value,
@@ -783,6 +864,7 @@ class LauncherApp(ctk.CTk):
         head.grid_columnconfigure(0, weight=1)
         self.hero_wash = tk.Canvas(head, height=78, highlightthickness=0, bd=0, bg=CARD)
         self.hero_wash.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 10))
+        self.hero_wash.bind("<Configure>", self._remember_hero_size, add="+")
         self.eyebrow(head, "VERSION").grid(row=1, column=0, sticky="w")
         self.version_menu = ctk.CTkOptionMenu(
             head,
@@ -803,6 +885,26 @@ class LauncherApp(ctk.CTk):
         )
         self.version_menu.grid(row=1, column=1, sticky="e")
         self.version_menu.set(version_label(self.game_version))
+        self.eyebrow(head, "EDITION").grid(row=2, column=0, sticky="w", pady=(8, 0))
+        self.edition_menu = ctk.CTkOptionMenu(
+            head,
+            values=list(EDITIONS),
+            width=228,
+            height=34,
+            corner_radius=10,
+            fg_color=RAISED,
+            button_color=self.accent,
+            button_hover_color=shade(self.accent, 0.84),
+            text_color=TEXT,
+            dropdown_fg_color=CARD,
+            dropdown_hover_color=RAISED,
+            dropdown_text_color=TEXT,
+            font=ctk.CTkFont(size=13),
+            dynamic_resizing=False,
+            command=self.on_edition,
+        )
+        self.edition_menu.grid(row=2, column=1, sticky="e", pady=(8, 0))
+        self.edition_menu.set(self.edition)
         self.version_hero = ctk.CTkLabel(
             head,
             text=self.game_version,
@@ -810,7 +912,7 @@ class LauncherApp(ctk.CTk):
             font=ctk.CTkFont(size=52, weight="bold"),
             anchor="w",
         )
-        self.version_hero.grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        self.version_hero.grid(row=3, column=0, columnspan=2, sticky="w", pady=(6, 0))
 
         meta = ctk.CTkFrame(hero, fg_color=RAISED, corner_radius=12)
         meta.grid(row=1, column=0, sticky="ew", padx=22, pady=(16, 0))
@@ -917,7 +1019,7 @@ class LauncherApp(ctk.CTk):
 
         hint = ctk.CTkLabel(
             page,
-            text="Fabric API and ZeroShift stay installed. Switches only move extra jars.",
+            text="Fabric API and the selected ZeroShift edition stay installed. Switches only move extra jars.",
             text_color=MUTED,
             font=ctk.CTkFont(size=13),
             anchor="w",
@@ -940,7 +1042,7 @@ class LauncherApp(ctk.CTk):
         self.eyebrow(updates, "GITHUB UPDATES").grid(row=0, column=0, columnspan=2, sticky="w", padx=18, pady=(14, 0))
         ctk.CTkLabel(
             updates,
-            text="Checks a Releases API URL and downloads a newer jar.",
+            text="Downloads every edition jar from the Releases API into the launcher cache. Launch installs only the edition selected on Play.",
             text_color=MUTED,
             font=ctk.CTkFont(size=12),
             anchor="w",
@@ -1245,12 +1347,12 @@ class LauncherApp(ctk.CTk):
 
     def set_log_open(self, opened: bool):
         self.log_open = opened
-        self._log_target_h = 108.0 if opened else 0.0
         if opened:
-            self.log.configure(height=1)
+            self.log.configure(height=108)
             self.log.grid()
             self.log_toggle.configure(text="Hide")
         else:
+            self.log.grid_remove()
             self.log_toggle.configure(text="Show")
 
     def show_page(self, name: str):
@@ -1263,74 +1365,98 @@ class LauncherApp(ctk.CTk):
         for key, frame in self.pages.items():
             if key != name:
                 frame.place_forget()
-        self._rise_from = 22.0 if changed else 0.0
+        self._rise_from = 12.0 if changed and previous else 0.0
         self._rise_started = time.perf_counter()
         incoming.place(x=0, y=int(self._rise_from), relwidth=1, relheight=1)
         if previous == "":
             self.update_idletasks()
-            first = self.nav_buttons.get(name)
-            if first is not None and first.winfo_height() > 10:
-                rail_h = max(18, first.winfo_height() - 16)
-                self._pill_y = float(self.nav.winfo_y() + first.winfo_y() + (first.winfo_height() - rail_h) / 2)
-        self._pill_from = self._pill_y
-        self._pill_started = time.perf_counter()
-        self.apply_accent()
+            target = self._rail_y(name)
+            if target is not None:
+                self._pill_y = target
+                self._pill_target = target
+                self.nav_rail.place(x=8, y=int(round(target)))
+            self._pill_anim = False
+            self.apply_accent()
+        else:
+            target = self._rail_y(name)
+            if target is not None and abs(target - self._pill_y) > 1:
+                self._pill_from = self._pill_y
+                self._pill_target = target
+                self._pill_started = time.perf_counter()
+                self._pill_anim = True
+            self._style_nav()
+            if self._rise_from or self._pill_anim:
+                self._kick_motion()
         if name == "accounts":
             self.refresh_account()
         if name == "play":
             self.refresh_hero_meta()
             self.refresh_readiness()
 
+    def _remember_hero_size(self, event):
+        self._hero_w = event.width
+        self._hero_h = event.height
+
+    def _rail_y(self, name: str) -> float | None:
+        button = self.nav_buttons.get(name)
+        if button is None:
+            return None
+        height = button.winfo_height()
+        if height <= 10:
+            return None
+        rail_h = max(18, height - 16)
+        if rail_h != self._rail_h:
+            self._rail_h = rail_h
+            self.nav_rail.configure(height=rail_h)
+        return float(self.nav.winfo_y() + button.winfo_y() + (height - rail_h) / 2)
+
+    def _style_nav(self):
+        active_bg = mix(SIDEBAR, self.accent, 0.28)
+        hover = mix(SIDEBAR, self.accent, 0.42)
+        for key, button in self.nav_buttons.items():
+            if key == self.page:
+                button.configure(fg_color=active_bg, hover_color=hover, text_color=self.accent)
+            else:
+                button.configure(fg_color="transparent", hover_color=HOVER, text_color=MUTED)
+
+    def _kick_motion(self):
+        if self._motion_job is None and self._motion_alive:
+            self._motion_job = self.after(16, self._motion_tick)
+
     def _motion_tick(self):
+        self._motion_job = None
         if not self._motion_alive:
             return
         now = time.perf_counter()
+        moving = False
         page = self.pages.get(self.page)
         if page is not None and self._rise_from:
-            span = min(1.0, (now - self._rise_started) / 0.43)
+            span = min(1.0, (now - self._rise_started) / 0.18)
             y = self._rise_from * (1 - ease_out_cubic(span))
-            page.place(x=0, y=int(round(y)), relwidth=1, relheight=1)
             if span >= 1:
                 self._rise_from = 0.0
-        button = self.nav_buttons.get(self.page)
-        if button is not None and button.winfo_height() > 10:
-            rail_h = max(18, button.winfo_height() - 16)
-            target = float(self.nav.winfo_y() + button.winfo_y() + (button.winfo_height() - rail_h) / 2)
-            if min(1.0, (now - self._pill_started) / 0.43) >= 1 and abs(target - self._pill_y) > 1.5:
-                self._pill_from = self._pill_y
-                self._pill_started = now
-            span = min(1.0, (now - self._pill_started) / 0.43)
-            self._pill_y = self._pill_from + (target - self._pill_from) * ease_out_cubic(span)
-            if rail_h != self._rail_h:
-                self._rail_h = rail_h
-                self.nav_rail.configure(height=rail_h)
-            self.nav_rail.place(x=8, y=int(round(self._pill_y)))
-        if not self._spinning:
-            delta = self._progress_target - self._progress_shown
-            if abs(delta) > 0.001:
-                self._progress_shown += delta * 0.18
-                if abs(self._progress_target - self._progress_shown) < 0.002:
-                    self._progress_shown = self._progress_target
-                self.progress.set(self._progress_shown)
-        if hasattr(self, "hero_wash"):
-            width = self.hero_wash.winfo_width()
-            height = self.hero_wash.winfo_height()
-            paint_glow(self.hero_wash, width, height, self.accent, now, CARD)
-        if not self.busy:
-            wave = 0.5 + 0.5 * math.sin(now * 1.7)
-            glow = mix(self.accent, "#F4F7FB", 0.12 + 0.38 * wave)
-            if glow != self._glow:
-                self._glow = glow
-                self.launch_button.configure(border_width=1, border_color=glow)
-                self.status_dot.configure(text_color=mix(self.accent, CARD, 0.5 * (1 - wave)))
-        if self.log_open or self._log_h > 1:
-            self._log_h += (self._log_target_h - self._log_h) * 0.22
-            if self._log_target_h == 0 and self._log_h < 1.5:
-                self._log_h = 0
-                self.log.grid_remove()
+                page.place(x=0, y=0, relwidth=1, relheight=1)
             else:
-                self.log.configure(height=max(1, int(self._log_h)))
-        self.after(16, self._motion_tick)
+                page.place(x=0, y=int(round(y)), relwidth=1, relheight=1)
+                moving = True
+        if self._pill_anim:
+            span = min(1.0, (now - self._pill_started) / 0.18)
+            self._pill_y = self._pill_from + (self._pill_target - self._pill_from) * ease_out_cubic(span)
+            if span >= 1:
+                self._pill_y = self._pill_target
+                self._pill_anim = False
+            else:
+                moving = True
+            self.nav_rail.place(x=8, y=int(round(self._pill_y)))
+        if moving:
+            self._motion_job = self.after(32, self._motion_tick)
+
+    def _ambient_tick(self):
+        if not self._motion_alive:
+            return
+        if self.page == "play" and self._hero_w > 8 and self._hero_h > 8:
+            paint_glow(self.hero_wash, self._hero_w, self._hero_h, self.accent, time.perf_counter(), CARD, self._glow_state)
+        self.after(90, self._ambient_tick)
 
     def apply_accent(self):
         accent = self.accent
@@ -1343,6 +1469,7 @@ class LauncherApp(ctk.CTk):
             self.account_chip.configure(border_color=mix(GLASS, accent, 0.55))
         self.version_hero.configure(text_color=accent)
         self.version_menu.configure(button_color=accent, button_hover_color=hover)
+        self.edition_menu.configure(button_color=accent, button_hover_color=hover)
         self.resolution_menu.configure(button_color=accent, button_hover_color=hover)
         if self.busy:
             self.progress.configure(progress_color=accent)
@@ -1356,12 +1483,7 @@ class LauncherApp(ctk.CTk):
         if not self.busy:
             self.status_dot.configure(text_color=accent)
         self.nav_rail.configure(fg_color=accent)
-        active_bg = mix(SIDEBAR, accent, 0.28)
-        for key, button in self.nav_buttons.items():
-            if key == self.page:
-                button.configure(fg_color=active_bg, hover_color=mix(SIDEBAR, accent, 0.42), text_color=accent)
-            else:
-                button.configure(fg_color="transparent", hover_color=HOVER, text_color=MUTED)
+        self._style_nav()
         for color, button in self.swatches:
             selected = color == accent
             button.configure(border_width=2 if selected else 0, border_color="#F4F7FB")
@@ -1469,6 +1591,16 @@ class LauncherApp(ctk.CTk):
         if hasattr(self, "ram_slider"):
             self.save_config()
 
+    def on_edition(self, label: str):
+        if label not in EDITIONS or label == self.edition:
+            return
+        self.edition = label
+        self.refresh_readiness()
+        self.refresh_hero_meta()
+        if hasattr(self, "ram_slider"):
+            self.save_config()
+        self.push(f"Launch will use the {label} edition.")
+
     def fabric_version_id(self) -> str:
         return f"fabric-loader-{LOADER_VERSION}-{self.game_version}"
 
@@ -1480,13 +1612,26 @@ class LauncherApp(ctk.CTk):
         else:
             server = "Title screen"
         resolution = self.resolution_menu.get()
-        self.hero_meta.configure(text=f"{who}    ·    {ram} GB    ·    {resolution}    ·    {server}")
+        self.hero_meta.configure(text=f"{who}    ·    {self.edition}    ·    {ram} GB    ·    {resolution}    ·    {server}")
 
     def refresh_readiness(self):
-        if self.client_jars():
-            self.readiness.configure(text="ZeroShift is in the mods folder.", text_color=self.accent)
-        else:
-            self.readiness.configure(text="ZeroShift is not installed yet. Use Build & Install Mod.", text_color=AMBER)
+        edition = self.edition
+        jar = self.find_edition_jar(edition)
+        if jar is None:
+            self.readiness.configure(
+                text=f"{edition} is not downloaded yet. Open Mods and press Check.",
+                text_color=AMBER,
+            )
+            return
+        installed = self.client_jars()
+        matching = [path for path in installed if edition_of_jar(path.name) == edition]
+        if len(installed) == 1 and matching:
+            self.readiness.configure(text=f"{edition} is the jar in the mods folder.", text_color=self.accent)
+            return
+        self.readiness.configure(
+            text=f"{edition} is downloaded. Launch installs only that jar.",
+            text_color=self.accent,
+        )
 
     def push(self, message: str):
         self.events.put(message)
@@ -1501,6 +1646,8 @@ class LauncherApp(ctk.CTk):
             self.progress.configure(mode="determinate", progress_color=self.accent)
         bounded = max(0.0, min(1.0, float(fraction)))
         self._progress_target = bounded
+        self._progress_shown = bounded
+        self.progress.set(bounded)
         if label:
             self.status.configure(text=label[:180])
         if bounded > 0:
@@ -1565,16 +1712,16 @@ class LauncherApp(ctk.CTk):
             self._progress_shown = 0.0
             self.progress.set(0)
             self.percent_label.configure(text="")
-            self._glow = ""
 
     def on_build(self):
         if self.busy:
             return
         self.set_busy(True)
+        edition = self.edition
         self.push("Building the mod. This runs only because Build was clicked.")
-        threading.Thread(target=self.build_worker, daemon=True).start()
+        threading.Thread(target=self.build_worker, args=(edition,), daemon=True).start()
 
-    def build_worker(self):
+    def build_worker(self, edition: str):
         try:
             self.mods_dir.mkdir(parents=True, exist_ok=True)
             invocation = gradle_invocation()
@@ -1604,8 +1751,7 @@ class LauncherApp(ctk.CTk):
             if completed.returncode != 0:
                 self.push(f"Gradle build failed (exit {completed.returncode}).")
                 return
-            installed = self.install_built_jar()
-            self.push(f"Installed {installed.name} into mods.")
+            self.push(self.install_built_jar(edition))
             self.ui_calls.put(self.refresh_mods)
             self.ui_calls.put(self.refresh_readiness)
         except Exception as error:
@@ -1613,42 +1759,128 @@ class LauncherApp(ctk.CTk):
         finally:
             self.ui_calls.put(lambda: self.set_busy(False))
 
-    def install_built_jar(self) -> Path:
-        jars = [path for path in LIBS.glob("*.jar") if is_mod_jar(path)]
-        if not jars:
+    def install_built_jar(self, edition: str) -> str:
+        harvested = self.harvest_built_jars()
+        if not harvested:
             raise FileNotFoundError(f"No mod jar in {LIBS}")
-        newest = max(jars, key=lambda path: path.stat().st_mtime)
-        destination = self.mods_dir / newest.name
-        for old in self.mods_dir.glob("mypvpclient-*.jar"):
-            if old.name != newest.name:
-                old.unlink()
-        plain = self.mods_dir / "mypvpclient.jar"
-        if plain.is_file() and plain.name != newest.name:
-            plain.unlink()
-        shutil.copy2(newest, destination)
+        newest = max((LIBS / name for name in harvested), key=lambda path: path.stat().st_mtime)
+        built_edition = edition_of_jar(newest.name) or "Full"
+        if built_edition != edition:
+            cached = ", ".join(sorted(harvested))
+            return (
+                f"Cached {cached}. This build produced {built_edition}. "
+                f"The mods folder was left alone so Launch can still install {edition}."
+            )
+        installed = self.install_selected_edition(edition)
+        return f"Installed {installed.name} ({edition}) into mods."
+
+    def harvest_built_jars(self) -> list[str]:
+        if not LIBS.is_dir():
+            return []
+        EDITION_CACHE.mkdir(parents=True, exist_ok=True)
+        names = []
+        for path in LIBS.glob("*.jar"):
+            if edition_of_jar(path.name) is None:
+                continue
+            shutil.copy2(path, EDITION_CACHE / path.name)
+            names.append(path.name)
+        return names
+
+    def cached_names(self) -> set[str]:
+        if not EDITION_CACHE.is_dir():
+            return set()
+        return {path.name for path in EDITION_CACHE.glob("*.jar") if is_mod_jar(path) and is_client_jar(path.name)}
+
+    def newest_jar(self, folder: Path, predicate) -> Path | None:
+        if not folder.is_dir():
+            return None
+        matches = [path for path in folder.glob("*.jar") if is_mod_jar(path) and predicate(path.name)]
+        if not matches:
+            return None
+        return max(matches, key=lambda path: path.stat().st_mtime)
+
+    def find_edition_jar(self, edition: str) -> Path | None:
+        """Prefer the stamped edition jar. A newer plain mypvpclient jar still counts as Full."""
+        dedicated_name = EDITION_JARS[edition]
+        dedicated = self.newest_jar(EDITION_CACHE, lambda name: name.lower() == dedicated_name)
+        if dedicated is None:
+            dedicated = self.newest_jar(self.mods_dir, lambda name: name.lower() == dedicated_name)
+        if dedicated is None:
+            dedicated = self.newest_jar(self.disabled_dir, lambda name: name.lower() == dedicated_name)
+        if edition != "Full":
+            return dedicated
+        fallback = self.newest_jar(EDITION_CACHE, lambda name: name.lower().startswith("mypvpclient"))
+        if fallback is None:
+            fallback = self.newest_jar(self.mods_dir, lambda name: name.lower().startswith("mypvpclient"))
+        if fallback is None:
+            fallback = self.newest_jar(self.disabled_dir, lambda name: name.lower().startswith("mypvpclient"))
+        if dedicated is None:
+            return fallback
+        if fallback is not None and fallback.stat().st_mtime > dedicated.stat().st_mtime + 1:
+            return fallback
+        return dedicated
+
+    def install_selected_edition(self, edition: str) -> Path:
+        source = self.find_edition_jar(edition)
+        if source is None:
+            raise FileNotFoundError(edition)
+        self.mods_dir.mkdir(parents=True, exist_ok=True)
+        self.disabled_dir.mkdir(parents=True, exist_ok=True)
+        destination = self.mods_dir / source.name
+        if source.resolve() != destination.resolve():
+            partial = destination.with_suffix(".jar.part")
+            shutil.copy2(source, partial)
+            partial.replace(destination)
+        for folder in (self.mods_dir, self.disabled_dir):
+            for path in list(folder.glob("*.jar")):
+                if not is_client_jar(path.name):
+                    continue
+                if path.resolve() == destination.resolve():
+                    continue
+                path.unlink()
+        EDITION_CACHE.mkdir(parents=True, exist_ok=True)
+        cached = EDITION_CACHE / destination.name
+        if destination.resolve() != cached.resolve() and (
+            not cached.is_file() or cached.stat().st_mtime < destination.stat().st_mtime
+        ):
+            shutil.copy2(destination, cached)
         return destination
 
     def fabric_api_jars(self) -> list[Path]:
         return [path for path in self.mods_dir.glob("*.jar") if is_mod_jar(path) and "fabric-api" in path.name.lower()]
 
     def client_jars(self) -> list[Path]:
-        return [path for path in self.mods_dir.glob("*.jar") if is_mod_jar(path) and path.name.lower().startswith("mypvpclient")]
+        if not self.mods_dir.is_dir():
+            return []
+        return [path for path in self.mods_dir.glob("*.jar") if is_mod_jar(path) and is_client_jar(path.name)]
 
     def restore_builtins(self):
         with self.fabric_lock:
             self._restore_builtins()
 
     def _restore_builtins(self):
+        """Bring Fabric API back, and the selected edition only when mods has no ZeroShift jar.
+
+        Other edition jars stay in disabled_mods so a refresh cannot load two editions at once.
+        Launch deletes those leftovers and copies the selected jar.
+        """
         self.mods_dir.mkdir(parents=True, exist_ok=True)
         self.disabled_dir.mkdir(parents=True, exist_ok=True)
+        have_client = any(is_client_jar(path.name) for path in self.mods_dir.glob("*.jar") if is_mod_jar(path))
         for path in list(self.disabled_dir.glob("*.jar")):
-            if not is_builtin_mod(path.name):
+            fabric = "fabric-api" in path.name.lower()
+            client = is_client_jar(path.name)
+            if not fabric and not client:
+                continue
+            if client and (have_client or edition_of_jar(path.name) != self.edition):
                 continue
             destination = self.mods_dir / path.name
             if destination.exists():
                 path.unlink()
             else:
                 shutil.move(str(path), str(destination))
+            if client:
+                have_client = True
 
     def install_builtin_fabric(self):
         try:
@@ -1726,9 +1958,16 @@ class LauncherApp(ctk.CTk):
             fabric_jars[0].name if fabric_jars else f"Installing {GAME_VERSIONS[self.game_version]}…",
             "Built in" if fabric_jars else "Installing",
         )
+        if len(client_jars) == 1:
+            kind = edition_of_jar(client_jars[0].name) or "ZeroShift"
+            client_detail = f"{kind} · {client_jars[0].name}"
+        elif client_jars:
+            client_detail = "Several ZeroShift jars. Launch keeps only the selected edition."
+        else:
+            client_detail = "Use Build & Install Mod, or Check"
         self.add_builtin_row(
             "ZeroShift",
-            client_jars[0].name if client_jars else "Use Build & Install Mod",
+            client_detail,
             "Built in" if client_jars else "Missing",
         )
 
@@ -2024,31 +2263,38 @@ class LauncherApp(ctk.CTk):
                 return
             tag = str(release.get("tag_name") or release.get("name") or "")
             assets = release.get("assets") or []
-            jar_asset = None
-            for asset in assets:
-                name = str(asset.get("name") or "")
-                if name.lower().endswith(".jar") and "sources" not in name.lower() and "javadoc" not in name.lower():
-                    jar_asset = asset
-                    break
-            if jar_asset is None:
-                self.push(f"Release {tag or '(untitled)'} has no .jar asset.")
-                return
-            remote_version = tag or str(jar_asset.get("name"))
+            remote_version = tag or local_mod_version()
             local_version = local_mod_version()
-            if version_key(remote_version) <= version_key(local_version):
-                self.push(f"No newer jar. Local mod_version is {local_version}; release is {remote_version}.")
+            cached = self.cached_names()
+            chosen = select_edition_assets(assets, cached, remote_version, local_version)
+            if not chosen and not any(edition_of_jar(str(asset.get("name") or "")) for asset in assets if isinstance(asset, dict)):
+                self.push(f"Release {tag or '(untitled)'} has no ZeroShift jar.")
                 return
-            self.mods_dir.mkdir(parents=True, exist_ok=True)
-            name = str(jar_asset["name"])
-            download = str(jar_asset["browser_download_url"])
-            destination = self.mods_dir / name
-            self.push(f"Downloading {name} from {tag}.")
-            self.download_file(download, destination, name, GITHUB_HEADERS)
-            if name.startswith("mypvpclient"):
-                for old in self.mods_dir.glob("mypvpclient*.jar"):
-                    if old.name != name:
-                        old.unlink()
-            self.push(f"Downloaded {name} into mods.")
+            EDITION_CACHE.mkdir(parents=True, exist_ok=True)
+            downloaded = []
+            for asset in chosen:
+                name = str(asset["name"])
+                download = str(asset["browser_download_url"])
+                destination = EDITION_CACHE / name
+                self.push(f"Downloading {name} from {tag}.")
+                self.download_file(download, destination, name, GITHUB_HEADERS)
+                downloaded.append(name)
+            present = cached | set(downloaded)
+            missing = missing_editions(present)
+            newer = version_key(remote_version) > version_key(local_version)
+            lead = f"Release {tag} is newer than {local_version}. " if newer and downloaded else ""
+            if downloaded:
+                got = ", ".join(downloaded)
+                if missing:
+                    self.push(f"{lead}Cached {got}. This release does not include {', '.join(missing)}.")
+                else:
+                    self.push(f"{lead}Cached {got}. Launch installs the edition selected on Play.")
+            elif missing:
+                self.push(
+                    f"Release {tag or '(untitled)'} does not include {', '.join(missing)}. Nothing new to download."
+                )
+            else:
+                self.push(f"Editions are already cached. Release {tag or '(untitled)'} matches local {local_version}.")
             self.ui_calls.put(self.refresh_mods)
         except Exception as error:
             self.push(f"Update check failed: {error}")
@@ -2110,10 +2356,11 @@ class LauncherApp(ctk.CTk):
             self.start_microsoft_login()
             return
         self.set_busy(True)
-        self.push(f"Preparing Fabric {self.game_version}.")
-        threading.Thread(target=self.launch_worker, args=(ram, extra, resolution, server), daemon=True).start()
+        edition = self.edition
+        self.push(f"Preparing Fabric {self.game_version} with the {edition} edition.")
+        threading.Thread(target=self.launch_worker, args=(ram, extra, resolution, server, edition), daemon=True).start()
 
-    def launch_worker(self, ram: int, extra_jvm: list[str], resolution: tuple[str, str] | None, server: str):
+    def launch_worker(self, ram: int, extra_jvm: list[str], resolution: tuple[str, str] | None, server: str, edition: str):
         try:
             self.mods_dir.mkdir(parents=True, exist_ok=True)
             try:
@@ -2121,6 +2368,12 @@ class LauncherApp(ctk.CTk):
             except Exception as error:
                 self.push(f"Launch stopped. Fabric API could not be installed: {error}")
                 return
+            try:
+                installed = self.install_selected_edition(edition)
+            except FileNotFoundError:
+                self.push(f"Launch stopped. {edition} is not downloaded. Open Mods and press Check.")
+                return
+            self.push(f"Using the {edition} edition ({installed.name}).")
             self.ui_calls.put(self.refresh_mods)
             if not self.client_jars():
                 self.push("Launch stopped. Build & Install Mod first so ZeroShift is in mods/.")
@@ -2171,7 +2424,9 @@ class LauncherApp(ctk.CTk):
             subprocess.Popen(command, cwd=str(self.mc_dir))
             extra_note = (" " + " ".join(extra_jvm)) if extra_jvm else ""
             res_note = "default resolution" if resolution is None else f"{resolution[0]}x{resolution[1]}"
-            self.push(f"Launched {self.fabric_version_id()} as {username} with -Xmx{ram}G{extra_note}, {res_note}, {joined}.")
+            self.push(
+                f"Launched {self.fabric_version_id()} ({edition}) as {username} with -Xmx{ram}G{extra_note}, {res_note}, {joined}."
+            )
         except Exception as error:
             self.push(f"Launch failed: {error}")
         finally:

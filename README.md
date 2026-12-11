@@ -12,7 +12,7 @@ All four editions are free. A module that an edition does not include cannot be 
 | --- | --- | --- | --- |
 | Lite | `./gradlew buildLite` | `build/libs/zeroshift-26.2-lite.jar` | Every Render module, plus AutoSprint, Zoom, Fullbright, Panic, and StaffDetector. FreeLook is reserved by name and is not a module yet. |
 | PvP | `./gradlew buildPvp` | `build/libs/zeroshift-26.2-pvp.jar` | Every module except the Blatant category. |
-| Full | `./gradlew build` or `./gradlew buildFull` | `build/libs/mypvpclient-1.0.0.jar` from `build`, and `build/libs/zeroshift-26.2-full.jar` from `buildFull` | Every module. |
+| Full | `./gradlew build` or `./gradlew buildFull` | `build/libs/mypvpclient-1.0.1.jar` from `build`, and `build/libs/zeroshift-26.2-full.jar` from `buildFull` | Every module. |
 | Donut | `./gradlew buildDonut` | `build/libs/zeroshift-26.2-donut.jar` | Render modules only. AutoBaseFinder starts on. It walks to chests, barrels, and shulkers, digs dirt, stone, and deepslate on the way, and shift-clicks only the items whose toggles are on. Off toggles stay in the chest. It does not break containers or dig traps. |
 
 Run one edition task at a time. They share a single remapped jar, so `buildLite` and `buildPvp` in one command would stamp the same edition into both copies.
@@ -42,7 +42,7 @@ export PATH="$JAVA_HOME/bin:$PATH"
 ./gradlew build
 ```
 
-`./gradlew build` writes `build/libs/mypvpclient-1.0.0.jar` and a sources jar. The mod jar is the one without `-sources` in the name. The checked-in edition file stays `FULL` after a plain build.
+`./gradlew build` writes `build/libs/mypvpclient-1.0.1.jar` and a sources jar. The mod jar is the one without `-sources` in the name. The checked-in edition file stays `FULL` after a plain build.
 
 To build another edition, run one of these by itself:
 
@@ -57,7 +57,7 @@ To build another edition, run one of these by itself:
 
 1. Install Fabric Loader 0.20.1 for Minecraft 26.2 or 26.3.
 2. Put Fabric API in the instance `mods` folder.
-3. Copy `mypvpclient-1.0.0.jar`, or one `zeroshift-26.2-*.jar`, into that same `mods` folder.
+3. Copy `mypvpclient-1.0.1.jar`, or one `zeroshift-26.2-*.jar`, into that same `mods` folder.
 4. Launch the Fabric profile.
 
 The Gradle build does not copy the jar into `mods`.

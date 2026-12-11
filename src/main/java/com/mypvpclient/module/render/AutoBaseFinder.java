@@ -13,7 +13,8 @@ import java.util.Random;
 import java.util.Set;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.screens.inventory.ContainerScreen;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.multiplayer.ClientChunkCache;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
@@ -31,8 +32,10 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.inventory.ShulkerBoxMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -745,11 +748,11 @@ public class AutoBaseFinder extends Module {
 		if (!isEnabled() || mc.player == null || mc.level == null || mc.gameMode == null) {
 			return false;
 		}
-		if (wantLoot && mc.gui.screen() != null && !(mc.gui.screen() instanceof ContainerScreen)) {
+		if (wantLoot && mc.gui.screen() != null && storageSlots(mc.gui.screen()) <= 0) {
 			finishSearch(mc, true);
 			return true;
 		}
-		if (mc.gui.screen() instanceof ContainerScreen screen && wantLoot) {
+		if (wantLoot && mc.gui.screen() instanceof AbstractContainerScreen<?> screen && storageSlots(screen) > 0) {
 			lootScreen(mc, screen);
 			return true;
 		}
@@ -790,9 +793,14 @@ public class AutoBaseFinder extends Module {
 		return true;
 	}
 
-	private void lootScreen(Minecraft mc, ContainerScreen screen) {
+	private void lootScreen(Minecraft mc, AbstractContainerScreen<?> screen) {
 		openTries = 0;
-		ChestMenu menu = screen.getMenu();
+		AbstractContainerMenu menu = screen.getMenu();
+		int chestSlots = storageSlots(screen);
+		if (chestSlots <= 0) {
+			finishSearch(mc, true);
+			return;
+		}
 		if (lootWait > 0) {
 			lootWait--;
 			return;
@@ -800,7 +808,6 @@ public class AutoBaseFinder extends Module {
 		if (!mc.player.containerMenu.getCarried().isEmpty()) {
 			return;
 		}
-		int chestSlots = menu.getRowCount() * 9;
 		for (int index = 0; index < chestSlots && index < menu.slots.size(); index++) {
 			Slot slot = menu.getSlot(index);
 			if (!slot.hasItem() || !wanted(slot.getItem())) {
@@ -816,6 +823,21 @@ public class AutoBaseFinder extends Module {
 			return;
 		}
 		finishSearch(mc, true);
+	}
+
+	/** Chest and barrel menus expose a row count. A shulker menu does not; vanilla shulkers are 27 slots. */
+	private static int storageSlots(Screen screen) {
+		if (!(screen instanceof AbstractContainerScreen<?> container)) {
+			return 0;
+		}
+		AbstractContainerMenu menu = container.getMenu();
+		if (menu instanceof ChestMenu chest) {
+			return chest.getRowCount() * 9;
+		}
+		if (menu instanceof ShulkerBoxMenu) {
+			return 27;
+		}
+		return 0;
 	}
 
 	private BlockPos nearestContainer(Minecraft mc) {
@@ -898,7 +920,7 @@ public class AutoBaseFinder extends Module {
 	private void finishSearch(Minecraft mc, boolean remember) {
 		if (remember && mc.level != null) {
 			BlockPos pos = opening;
-			if (pos == null && mc.gui.screen() instanceof ContainerScreen) {
+			if (pos == null && storageSlots(mc.gui.screen()) > 0) {
 				pos = mc.player == null ? null : nearestContainer(mc);
 			}
 			if (pos != null) {
