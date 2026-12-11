@@ -1,6 +1,7 @@
 package com.mypvpclient.mixin;
 
 import com.mypvpclient.module.movement.AutoWalk;
+import com.mypvpclient.module.render.AutoBaseFinder;
 import com.mypvpclient.module.movement.InvMove;
 import com.mypvpclient.module.movement.STap;
 import com.mypvpclient.util.RotationManager;
@@ -33,6 +34,10 @@ public class KeyboardInputMixin extends ClientInput {
 		}
 		if (STap.consume()) {
 			next = new Input(false, true, next.left(), next.right(), next.jump(), next.shift(), next.sprint());
+		}
+		Input steered = AutoBaseFinder.steer();
+		if (steered != null) {
+			next = steered;
 		}
 		if (next != this.keyPresses) {
 			this.keyPresses = next;

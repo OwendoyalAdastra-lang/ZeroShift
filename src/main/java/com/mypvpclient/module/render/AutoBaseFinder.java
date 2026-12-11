@@ -7,21 +7,41 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.Set;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientChunkCache;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gizmos.GizmoStyle;
 import net.minecraft.gizmos.Gizmos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.block.BasePressurePlateBlock;
+import net.minecraft.world.level.block.CactusBlock;
+import net.minecraft.world.level.block.CryingObsidianBlock;
+import net.minecraft.world.level.block.FireBlock;
+import net.minecraft.world.level.block.MagmaBlock;
+import net.minecraft.world.level.block.ObsidianBlock;
+import net.minecraft.world.level.block.PointedDripstoneBlock;
+import net.minecraft.world.level.block.PowderSnowBlock;
+import net.minecraft.world.level.block.SoulSandBlock;
+import net.minecraft.world.level.block.SweetBerryBushBlock;
+import net.minecraft.world.level.block.TntBlock;
+import net.minecraft.world.level.block.TripWireBlock;
+import net.minecraft.world.level.block.TripWireHookBlock;
+import net.minecraft.world.level.block.WebBlock;
+import net.minecraft.world.level.block.WitherRoseBlock;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -38,7 +58,8 @@ import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 
 /**
- * Reads chunks the client already has. It never walks, mines, breaks, opens, or drops items.
+ * Reads chunks the client already has. Walking uses ordinary keys and stops short.
+ * It never breaks a block, opens a container, or steps into a trap.
  */
 public class AutoBaseFinder extends Module {
 	private static final int SCAN_INTERVAL = 20;
@@ -53,7 +74,9 @@ public class AutoBaseFinder extends Module {
 	private static final int STORAGE_COLOR = 0xFF00E5FF;
 	private static final int SIGN_COLOR = 0xFFFFD36A;
 	private static final int ITEM_COLOR = 0xFFFF6B3D;
+	private static final int TRAP_COLOR = 0xFFFF4455;
 	private static final float LINE_WIDTH = 2.0f;
+	private static final double STAND_OFF = 8.0;
 	private static final Set<String> MOB_DROPS = Set.of(
 			"rotten_flesh", "bone", "arrow", "string", "spider_eye", "gunpowder", "gold_nugget",
 			"leather", "feather", "chicken", "beef", "porkchop", "mutton", "cod", "salmon",
@@ -64,14 +87,45 @@ public class AutoBaseFinder extends Module {
 	private final Set<Integer> announcedItems = new HashSet<>();
 	private final Map<Integer, Vec3> previousItems = new HashMap<>();
 	private volatile List<Mark> visible = List.of();
+	private final Random rng = new Random();
+	private static AutoBaseFinder instance;
 	private ClientLevel lastLevel;
 	private boolean hooked;
 	private int ticks;
 	private int messagesThisScan;
+	private int burstLeft;
+	private int releaseLeft;
+	private int pauseLeft;
+	private int strafeLeft;
+	private int strafeSign;
+	private int jumpCooldown;
+	private int stuckTicks;
+	private float lookWander;
+	private boolean holdForward;
+	private boolean holdLeft;
+	private boolean holdRight;
+	private boolean holdJump;
+	private boolean holdSprint;
 
 	public AutoBaseFinder() {
 		super("AutoBaseFinder", Category.RENDER, GLFW.GLFW_KEY_UNKNOWN, ClientEdition.active() == ClientEdition.DONUT);
-		setDescription("Marks signs, storage clusters, and dropped items in loaded chunks. It only locates and notifies.");
+		setDescription("Marks signs, storage, and drops, then walks toward a safe one. It never mines, and it stays off Donut traps.");
+		instance = this;
+	}
+
+	public static Input steer() {
+		AutoBaseFinder module = instance;
+		Minecraft mc = Minecraft.getInstance();
+		if (module == null || !module.isEnabled() || mc.player == null || mc.gui.screen() != null) {
+			return null;
+		}
+		if (mc.options.keyUp.isDown() || mc.options.keyDown.isDown() || mc.options.keyLeft.isDown() || mc.options.keyRight.isDown()) {
+			return null;
+		}
+		if (!module.holdForward && !module.holdLeft && !module.holdRight && !module.holdJump) {
+			return null;
+		}
+		return new Input(module.holdForward, false, module.holdLeft, module.holdRight, module.holdJump, false, module.holdSprint);
 	}
 
 	@Override
@@ -96,6 +150,12 @@ public class AutoBaseFinder extends Module {
 	@Override
 	public void onDisable() {
 		visible = List.of();
+		clearHold();
+	}
+
+	@Override
+	public void onPreTick() {
+		updateWalk(Minecraft.getInstance());
 	}
 
 	@Override
@@ -115,19 +175,21 @@ public class AutoBaseFinder extends Module {
 			announcedItems.clear();
 			previousItems.clear();
 			visible = List.of();
+			clearHold();
 		}
 		messagesThisScan = 0;
 		List<Mark> marks = new ArrayList<>();
 		List<BlockPos> storage = new ArrayList<>();
+		Set<Long> realStorage = new HashSet<>();
 		List<SignBlockEntity> signs = new ArrayList<>();
-		collectBlocks(mc, storage, signs);
-		markStorage(mc, storage, marks);
+		collectBlocks(mc, storage, realStorage, signs);
+		markStorage(mc, storage, realStorage, marks);
 		markSigns(mc, signs, marks);
 		markItems(mc, marks);
 		visible = List.copyOf(marks);
 	}
 
-	private void collectBlocks(Minecraft mc, List<BlockPos> storage, List<SignBlockEntity> signs) {
+	private void collectBlocks(Minecraft mc, List<BlockPos> storage, Set<Long> realStorage, List<SignBlockEntity> signs) {
 		BlockPos origin = mc.player.blockPosition();
 		int centerX = origin.getX() >> 4;
 		int centerZ = origin.getZ() >> 4;
@@ -146,6 +208,9 @@ public class AutoBaseFinder extends Module {
 						signs.add(sign);
 					} else if (isStorage(blockEntity)) {
 						storage.add(blockEntity.getBlockPos());
+						if (!(blockEntity instanceof ChestBlockEntity)) {
+							realStorage.add(blockEntity.getBlockPos().asLong());
+						}
 					}
 				}
 			}
@@ -161,7 +226,7 @@ public class AutoBaseFinder extends Module {
 				|| blockEntity instanceof CrafterBlockEntity;
 	}
 
-	private void markStorage(Minecraft mc, List<BlockPos> storage, List<Mark> marks) {
+	private void markStorage(Minecraft mc, List<BlockPos> storage, Set<Long> realStorage, List<Mark> marks) {
 		for (List<BlockPos> cluster : clusters(storage)) {
 			if (cluster.size() < MIN_STORAGE) {
 				continue;
@@ -190,9 +255,20 @@ public class AutoBaseFinder extends Module {
 			int cx = (int) (sumX / cluster.size());
 			int cy = (int) (sumY / cluster.size());
 			int cz = (int) (sumZ / cluster.size());
-			marks.add(new Mark(new AABB(minX, minY, minZ, maxX + 1.0, maxY + 1.0, maxZ + 1.0), STORAGE_COLOR, null));
-			notifyBlock(mc, BlockPos.asLong(cx, cy, cz),
-					"[ZeroShift] Storage at " + cx + " " + cy + " " + cz + " (" + cluster.size() + " blocks)");
+			boolean real = false;
+			for (int i = 0; i < cluster.size(); i++) {
+				if (realStorage.contains(cluster.get(i).asLong())) {
+					real = true;
+					break;
+				}
+			}
+			BlockPos center = new BlockPos(cx, cy, cz);
+			boolean trap = !real || trapVolume(mc, center);
+			String message = trap
+					? "[ZeroShift] Trap at " + cx + " " + cy + " " + cz + ". Staying clear, not mining."
+					: "[ZeroShift] Storage at " + cx + " " + cy + " " + cz + " (" + cluster.size() + " blocks)";
+			marks.add(new Mark(new AABB(minX, minY, minZ, maxX + 1.0, maxY + 1.0, maxZ + 1.0), trap ? TRAP_COLOR : STORAGE_COLOR, null, trap));
+			notifyBlock(mc, BlockPos.asLong(cx, cy, cz), message);
 		}
 	}
 
@@ -200,11 +276,16 @@ public class AutoBaseFinder extends Module {
 		for (int i = 0; i < signs.size(); i++) {
 			SignBlockEntity sign = signs.get(i);
 			BlockPos pos = sign.getBlockPos();
-			marks.add(new Mark(new AABB(pos), SIGN_COLOR, null));
+			boolean trap = trapVolume(mc, pos);
+			marks.add(new Mark(new AABB(pos), trap ? TRAP_COLOR : SIGN_COLOR, null, trap));
 			String text = signText(sign);
-			String message = text.isEmpty()
-					? "[ZeroShift] Sign at " + pos.getX() + " " + pos.getY() + " " + pos.getZ()
-					: "[ZeroShift] Sign at " + pos.getX() + " " + pos.getY() + " " + pos.getZ() + ": " + text;
+			String message = "[ZeroShift] Sign at " + pos.getX() + " " + pos.getY() + " " + pos.getZ();
+			if (!text.isEmpty()) {
+				message += ": " + text;
+			}
+			if (trap) {
+				message += ". Trap, staying clear.";
+			}
 			notifyBlock(mc, pos.asLong(), message);
 		}
 	}
@@ -239,7 +320,13 @@ public class AutoBaseFinder extends Module {
 					message += " near " + near;
 				}
 			}
-			marks.add(new Mark(new AABB(pos.x - 0.25, pos.y, pos.z - 0.25, pos.x + 0.25, pos.y + 0.5, pos.z + 0.25), ITEM_COLOR, lineTo));
+			BlockPos itemPos = BlockPos.containing(pos);
+			boolean trap = trapVolume(mc, itemPos);
+			if (trap) {
+				message += ". Trap, staying clear.";
+			}
+			marks.add(new Mark(new AABB(pos.x - 0.25, pos.y, pos.z - 0.25, pos.x + 0.25, pos.y + 0.5, pos.z + 0.25),
+					trap ? TRAP_COLOR : ITEM_COLOR, lineTo, trap));
 			notifyItem(mc, id, message);
 		}
 		announcedItems.retainAll(live);
@@ -412,6 +499,228 @@ public class AutoBaseFinder extends Module {
 		}
 	}
 
-	private record Mark(AABB box, int color, Vec3 lineTo) {
+	private void updateWalk(Minecraft mc) {
+		boolean trying = holdForward;
+		clearHold();
+		if (!isEnabled() || mc.player == null || mc.level == null || mc.gui.screen() != null) {
+			return;
+		}
+		if (mc.options.keyUp.isDown() || mc.options.keyDown.isDown() || mc.options.keyLeft.isDown() || mc.options.keyRight.isDown()) {
+			return;
+		}
+		Vec3 aim = pickApproach(mc);
+		if (aim == null) {
+			stuckTicks = 0;
+			return;
+		}
+		easeLook(mc, aim);
+		if (jumpCooldown > 0) {
+			jumpCooldown--;
+		}
+		Vec3 motion = mc.player.position().subtract(mc.player.xo, mc.player.yo, mc.player.zo);
+		if (trying && motion.horizontalDistanceSqr() < 0.0008) {
+			stuckTicks++;
+		} else if (motion.horizontalDistanceSqr() >= 0.0008) {
+			stuckTicks = 0;
+		}
+		if (hazardAhead(mc)) {
+			if (strafeSign == 0) {
+				strafeSign = rng.nextBoolean() ? -1 : 1;
+			}
+			holdForward = false;
+			holdSprint = false;
+			holdLeft = strafeSign < 0;
+			holdRight = strafeSign > 0;
+			if (stuckTicks == 20) {
+				sayOnce(mc, mc.player.blockPosition().asLong() ^ 0x5A17_0000_0000_0000L, "[ZeroShift] Trap in the way. Not mining.");
+			}
+			return;
+		}
+		if (stuckTicks > 35) {
+			stuckTicks = 0;
+			pauseLeft = 18 + rng.nextInt(20);
+			strafeSign = -strafeSign;
+			sayOnce(mc, mc.player.blockPosition().asLong() ^ 0x11AA_0000_0000_0000L, "[ZeroShift] Path is blocked. Not mining.");
+		}
+		if (pauseLeft > 0) {
+			pauseLeft--;
+			return;
+		}
+		if (releaseLeft > 0) {
+			releaseLeft--;
+			return;
+		}
+		if (burstLeft <= 0) {
+			if (rng.nextInt(16) == 0) {
+				pauseLeft = 10 + rng.nextInt(26);
+				return;
+			}
+			burstLeft = 12 + rng.nextInt(26);
+			holdSprint = rng.nextFloat() < 0.3f;
+		}
+		burstLeft--;
+		holdForward = true;
+		if (burstLeft == 0) {
+			releaseLeft = 2 + rng.nextInt(5);
+			holdSprint = false;
+		}
+		if (strafeLeft > 0) {
+			strafeLeft--;
+			holdLeft = strafeSign < 0;
+			holdRight = strafeSign > 0;
+		} else if (rng.nextInt(45) == 0) {
+			strafeLeft = 3 + rng.nextInt(7);
+			strafeSign = rng.nextBoolean() ? -1 : 1;
+		}
+		if (mc.player.onGround() && mc.player.horizontalCollision && jumpCooldown == 0 && stepIsClear(mc)) {
+			holdJump = true;
+			jumpCooldown = 14 + rng.nextInt(12);
+		}
+	}
+
+	private Vec3 pickApproach(Minecraft mc) {
+		Vec3 player = mc.player.position();
+		Vec3 best = null;
+		double bestDist = Double.MAX_VALUE;
+		List<Mark> marks = visible;
+		for (int i = 0; i < marks.size(); i++) {
+			Mark mark = marks.get(i);
+			if (mark.trap) {
+				continue;
+			}
+			Vec3 center = mark.box.getCenter();
+			double dx = center.x - player.x;
+			double dz = center.z - player.z;
+			double dist = Math.sqrt(dx * dx + dz * dz);
+			if (dist < STAND_OFF + 0.5 || dist > 96.0 || dist >= bestDist) {
+				continue;
+			}
+			bestDist = dist;
+			double scale = (dist - STAND_OFF) / dist;
+			best = new Vec3(player.x + dx * scale, player.y, player.z + dz * scale);
+		}
+		return best;
+	}
+
+	private void easeLook(Minecraft mc, Vec3 aim) {
+		double dx = aim.x - mc.player.getX();
+		double dz = aim.z - mc.player.getZ();
+		float desiredYaw = (float) Math.toDegrees(Mth.atan2(-dx, dz));
+		float diff = Mth.wrapDegrees(desiredYaw - mc.player.getYRot());
+		float limit = Math.abs(diff) < 10.0f ? 1.15f : 2.1f + rng.nextFloat() * 1.6f;
+		float step = Mth.clamp(diff, -limit, limit);
+		step += (rng.nextFloat() - 0.5f) * 0.22f;
+		mc.player.setYRot(mc.player.getYRot() + step);
+		if ((ticks & 7) == 0) {
+			lookWander = Mth.clamp(lookWander + (rng.nextFloat() - 0.5f) * 0.9f, -5.0f, 7.0f);
+		}
+		float desiredPitch = 7.0f + lookWander;
+		float pitchDiff = desiredPitch - mc.player.getXRot();
+		mc.player.setXRot(mc.player.getXRot() + Mth.clamp(pitchDiff, -0.7f, 0.7f));
+	}
+
+	private boolean hazardAhead(Minecraft mc) {
+		BlockPos ahead = ahead(mc, 0.9);
+		return isTrap(mc.level.getBlockState(ahead))
+				|| isTrap(mc.level.getBlockState(ahead.below()))
+				|| pit(mc, ahead);
+	}
+
+	private boolean stepIsClear(Minecraft mc) {
+		BlockPos ahead = ahead(mc, 0.7);
+		BlockState feet = mc.level.getBlockState(ahead);
+		BlockState head = mc.level.getBlockState(ahead.above());
+		BlockState aboveHead = mc.level.getBlockState(ahead.above(2));
+		return feet.isSolid() && !head.isSolid() && !aboveHead.isSolid() && !isTrap(feet) && !isTrap(mc.level.getBlockState(ahead.below()));
+	}
+
+	private static BlockPos ahead(Minecraft mc, double distance) {
+		float yaw = mc.player.getYRot() * ((float) Math.PI / 180.0f);
+		double x = mc.player.getX() - Mth.sin(yaw) * distance;
+		double z = mc.player.getZ() + Mth.cos(yaw) * distance;
+		return BlockPos.containing(x, mc.player.getY(), z);
+	}
+
+	private static boolean pit(Minecraft mc, BlockPos aheadFeet) {
+		BlockPos cursor = aheadFeet.below();
+		for (int i = 0; i < 3; i++) {
+			BlockState state = mc.level.getBlockState(cursor);
+			if (isTrap(state) || state.getFluidState().is(FluidTags.LAVA)) {
+				return true;
+			}
+			if (state.isSolid() || state.getFluidState().is(FluidTags.WATER)) {
+				return false;
+			}
+			cursor = cursor.below();
+		}
+		return true;
+	}
+
+	private static boolean trapVolume(Minecraft mc, BlockPos center) {
+		int nasty = 0;
+		int obsidian = 0;
+		for (Direction direction : Direction.values()) {
+			BlockState neighbor = mc.level.getBlockState(center.relative(direction));
+			if (neighbor.getBlock() instanceof ObsidianBlock || neighbor.getBlock() instanceof CryingObsidianBlock) {
+				obsidian++;
+			}
+		}
+		if (obsidian >= 4) {
+			return true;
+		}
+		BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+		for (int dy = -2; dy <= 2; dy++) {
+			for (int dx = -2; dx <= 2; dx++) {
+				for (int dz = -2; dz <= 2; dz++) {
+					cursor.set(center.getX() + dx, center.getY() + dy, center.getZ() + dz);
+					BlockState state = mc.level.getBlockState(cursor);
+					if (isTrap(state)) {
+						nasty++;
+					}
+				}
+			}
+		}
+		BlockState feet = mc.level.getBlockState(center);
+		BlockState above = mc.level.getBlockState(center.above());
+		if (feet.getBlock() instanceof SoulSandBlock && above.getFluidState().is(FluidTags.WATER)) {
+			return true;
+		}
+		return nasty >= 2;
+	}
+
+	private static boolean isTrap(BlockState state) {
+		var block = state.getBlock();
+		if (block instanceof PowderSnowBlock
+				|| block instanceof PointedDripstoneBlock
+				|| block instanceof TntBlock
+				|| block instanceof TripWireBlock
+				|| block instanceof TripWireHookBlock
+				|| block instanceof BasePressurePlateBlock
+				|| block instanceof MagmaBlock
+				|| block instanceof WitherRoseBlock
+				|| block instanceof SweetBerryBushBlock
+				|| block instanceof CactusBlock
+				|| block instanceof FireBlock
+				|| block instanceof WebBlock) {
+			return true;
+		}
+		return state.getFluidState().is(FluidTags.LAVA);
+	}
+
+	private void sayOnce(Minecraft mc, long key, String message) {
+		if (mc.player != null && announcedBlocks.add(key)) {
+			mc.player.sendSystemMessage(Component.literal(message));
+		}
+	}
+
+	private void clearHold() {
+		holdForward = false;
+		holdLeft = false;
+		holdRight = false;
+		holdJump = false;
+		holdSprint = false;
+	}
+
+	private record Mark(AABB box, int color, Vec3 lineTo, boolean trap) {
 	}
 }
