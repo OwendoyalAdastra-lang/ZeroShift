@@ -27,8 +27,8 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
-      # Each edition task copies the same remapJar output. Run them as separate
-      # Gradle invocations so Lite, PvP, and Full are not stamped from one jar.
+      # Each edition task copies the same jar output. Run them as separate
+      # Gradle invocations so Lite, PvP, Full, and Donut are not stamped from one jar.
       - name: Build Lite Edition
         run: ./gradlew buildLite --no-daemon
 
@@ -37,6 +37,9 @@ jobs:
 
       - name: Build Full Edition
         run: ./gradlew buildFull --no-daemon
+
+      - name: Build Donut Edition
+        run: ./gradlew buildDonut --no-daemon
 
       - name: Verify edition stamps
         run: |
@@ -49,6 +52,7 @@ jobs:
           check LITE build/libs/zeroshift-26.2-lite.jar
           check PVP build/libs/zeroshift-26.2-pvp.jar
           check FULL build/libs/zeroshift-26.2-full.jar
+          check DONUT build/libs/zeroshift-26.2-donut.jar
 
       - name: Upload Compiled Jars
         uses: actions/upload-artifact@v4
@@ -58,3 +62,4 @@ jobs:
             build/libs/zeroshift-26.2-lite.jar
             build/libs/zeroshift-26.2-pvp.jar
             build/libs/zeroshift-26.2-full.jar
+            build/libs/zeroshift-26.2-donut.jar

@@ -28,7 +28,7 @@ def writeEdition = { String edition ->
 	file.setText(edition + System.lineSeparator(), "UTF-8")
 }
 
-// Plain builds bake FULL. buildLite / buildPvp / buildFull stamp their token after this
+// Plain builds bake FULL. buildLite / buildPvp / buildFull / buildDonut stamp their token after this
 // and before processResources, so remapJar picks up the edition file.
 tasks.register("writeDefaultEdition") {
 	doLast {
@@ -46,7 +46,7 @@ processResources {
 	}
 }
 
-["Lite": "LITE", "Pvp": "PVP", "Full": "FULL"].each { String suffix, String edition ->
+["Lite": "LITE", "Pvp": "PVP", "Full": "FULL", "Donut": "DONUT"].each { String suffix, String edition ->
 	def stamp = tasks.register("stamp${suffix}") {
 		dependsOn("writeDefaultEdition")
 		doLast {

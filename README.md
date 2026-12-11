@@ -6,17 +6,18 @@ This repository is open source under the MIT license for educational use and for
 
 ## Editions
 
-All three editions are free. A module that an edition does not include cannot be turned on, and it does not tick. `./gradlew build` writes the Full edition.
+All four editions are free. A module that an edition does not include cannot be turned on, and it does not tick. `./gradlew build` writes the Full edition.
 
 | Edition | Build | Jar | Included modules |
 | --- | --- | --- | --- |
 | Lite | `./gradlew buildLite` | `build/libs/zeroshift-26.2-lite.jar` | Every Render module, plus AutoSprint, Zoom, Fullbright, Panic, and StaffDetector. FreeLook is reserved by name and is not a module yet. |
 | PvP | `./gradlew buildPvp` | `build/libs/zeroshift-26.2-pvp.jar` | Every module except the Blatant category. |
 | Full | `./gradlew build` or `./gradlew buildFull` | `build/libs/mypvpclient-1.0.0.jar` from `build`, and `build/libs/zeroshift-26.2-full.jar` from `buildFull` | Every module. |
+| Donut | `./gradlew buildDonut` | `build/libs/zeroshift-26.2-donut.jar` | Render modules only. AutoBaseFinder starts on. It chats and draws signs, storage clusters, and dropped items in chunks that are already loaded. It does not walk, mine, break blocks, or open containers. |
 
 Run one edition task at a time. They share a single remapped jar, so `buildLite` and `buildPvp` in one command would stamp the same edition into both copies.
 
-The HUD watermark reads `ZeroShift <game version> [Lite|PvP|Full]`.
+The HUD watermark reads `ZeroShift <game version> [Lite|PvP|Full|Donut]`.
 
 ## Requirements
 
@@ -49,6 +50,7 @@ To build another edition, run one of these by itself:
 ./gradlew buildLite
 ./gradlew buildPvp
 ./gradlew buildFull
+./gradlew buildDonut
 ```
 
 ## Install

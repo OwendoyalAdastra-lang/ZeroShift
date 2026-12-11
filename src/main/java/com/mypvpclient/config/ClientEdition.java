@@ -13,7 +13,8 @@ import java.nio.charset.StandardCharsets;
 public enum ClientEdition {
 	LITE("ZeroShift Lite", "Lite"),
 	PVP("ZeroShift PvP", "PvP"),
-	FULL("ZeroShift Full", "Full");
+	FULL("ZeroShift Full", "Full"),
+	DONUT("ZeroShift Donut", "Donut");
 
 	private static final String PROPERTY = "zeroshift.edition";
 	private static final ClientEdition ACTIVE = load();
@@ -50,6 +51,7 @@ public enum ClientEdition {
 			case FULL -> true;
 			case PVP -> module.getCategory() != Module.Category.BLATANT;
 			case LITE -> isLiteModule(module);
+			case DONUT -> module.getCategory() == Module.Category.RENDER;
 		};
 	}
 

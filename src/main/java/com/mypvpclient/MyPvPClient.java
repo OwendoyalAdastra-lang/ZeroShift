@@ -54,6 +54,7 @@ import com.mypvpclient.module.movement.STap;
 import com.mypvpclient.module.movement.SafeWalk;
 import com.mypvpclient.module.movement.Step;
 import com.mypvpclient.module.movement.Strafe;
+import com.mypvpclient.module.render.AutoBaseFinder;
 import com.mypvpclient.module.render.ArmorHUD;
 import com.mypvpclient.module.render.BlockOverlay;
 import com.mypvpclient.module.render.ESP;
@@ -140,6 +141,7 @@ public class MyPvPClient implements ClientModInitializer {
 		ModuleManager.register(new NoSlow());
 		ModuleManager.register(new FastEat());
 		ModuleManager.register(new StorageESP());
+		ModuleManager.register(new AutoBaseFinder());
 		ModuleManager.register(new Freecam());
 		ModuleManager.register(new ShieldBreaker());
 		ModuleManager.register(new BowAim());
